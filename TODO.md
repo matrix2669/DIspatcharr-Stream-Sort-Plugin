@@ -72,3 +72,13 @@ Status: Draft and deferred until Stream Sort's base analysis, retry, TTL, report
 - Determine the event lead time, post-event window, missing/stale EPG behavior, name-pattern precedence, rescheduled/canceled event behavior, and retry cadence from observed scan duration and event data.
 - Determine whether one pre-event request is sufficient or whether evidence supports an earlier preparation pass plus a near-event confirmation pass without undermining the fewer-provider-checks goal.
 - Revisit implementation only after Stream Sort's base functionality is operating cleanly and event-channel correlation shows enough impact to justify the supplemental plugin.
+
+## Reopened PostgreSQL cutover review — 2026-12-06
+
+- [ ] Preserve current 0.3.7 release fixes/name/compatibility and resolve reliability integration against the prepared storage branch.
+- [ ] Resolve the seven P1 and three P2 items in [the independent review](docs/storage-independent-review-20261206.md), with regression tests and independent verification; the event-cutover gap may be satisfied by a proven event-free/drained boundary.
+- [ ] Carry forward the already released current-clock fixture correction and add repeatable current-stack coverage (Django 6 / current pooled adapter; installed PostgreSQL 17.12 acceptance remains separate).
+- [ ] Refresh data/clone/WAL/backup headroom; rehearse schema 3, fresh import/idempotence, callback boundary, metadata preservation, lease contention, reservation cleanup and fingerprinted native backup/restore on the current platform.
+- [ ] Rebuild/verify the accepted exact source artifact, coordinate viewers/recordings, and only then execute PostgreSQL cutover plus serial Analyze-only comparison (capture reuse off, detailed observations on).
+
+Review-only checkpoint; no implementation or production change. Earlier acceptance is historical. [Current findings and test outcomes](docs/storage-compatibility-review-20261206.md).
