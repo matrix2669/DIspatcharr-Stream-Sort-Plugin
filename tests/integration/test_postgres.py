@@ -524,6 +524,8 @@ def test_scope_freshness_requires_successful_superset_scan_not_overlap_or_cancel
     with store.connection.cursor() as cursor:
         cursor.execute('UPDATE stream_sort_scan SET completed_at = %s WHERE run_id = %s', [old, 'old-ab'])
     assert store.latest_scan([42, 43])[0] == old
+    assert store.latest_scan([42, 43])[1]['reason_scope_matches'] is True
+    assert store.latest_scan([43])[1]['reason_scope_matches'] is False
     assert store.latest_scan([43])[0] == old
     assert store.latest_scan([42])[0] > old
     assert store.latest_scan([999]) is None
@@ -731,10 +733,15 @@ def test_mid_phase_archive_and_worker_renewal_serialize_before_database_lock_tim
     from stream_sorter import incremental, observations
     batch_started, worker_renewing = threading.Event(), threading.Event()
     background_renewing = threading.Event()
+    background_entered = threading.Event()
     monkeypatch.setattr(storage, "HEARTBEAT_SECONDS", .05)
     original_heartbeat = storage.PostgresStore.heartbeat
     def heartbeat(instance, owner, *args, **kwargs):
-        if batch_started.is_set() and threading.current_thread().name == "stream-sort-db-lease":
+        if threading.current_thread().name == "stream-sort-db-lease":
+            # Rendezvous before the original heartbeat acquires the lease guard.
+            # Checking is_set once can miss the batch and deadlock this test.
+            background_entered.set()
+            assert batch_started.wait(10)
             background_renewing.set()
         return original_heartbeat(instance, owner, *args, **kwargs)
     monkeypatch.setattr(storage.PostgresStore, "heartbeat", heartbeat)
@@ -778,6 +785,8 @@ def test_mid_phase_archive_and_worker_renewal_serialize_before_database_lock_tim
                 worker_renewing.set()
                 storage.ensure_provider_work()
             return actual()
+        # Force the previously racy early heartbeat ordering.
+        assert background_entered.wait(10)
         results = [future.result() for _, future in incremental._fair_account_futures(
             items, worker, max_workers=2, thread_name_prefix='stream-sort-media')]
         assert results == [{'status': 'alive'}] * 101
@@ -804,3 +813,233 @@ def test_waiting_archive_write_still_rejects_expired_owner_after_local_guard(sto
     assert len(archive.queue) == 1
     assert count(store, 'observation') == count(store, 'observation_run') == 0
     store.heartbeat('takeover')
+
+
+def test_regular_jsonb_and_legacy_import_preserve_silence_and_redact_secrets(store, tmp_path):
+    from stream_sorter.storage_import import import_auxiliary
+    secret = 'synthetic-credential-marker'
+    entry = {'stream_id': 42, 'm3u_account_id': 7, 'status': 'dead', 'error_type': 'silent_audio',
+        'error': f'ffmpeg http://user:{secret}@edge.invalid/live failed',
+        'details': {'content': {'mean_volume_db': -float('inf'), 'measured': True}},
+        'stats': {'width': 1920}, 'throughput': {'edge_host': f'user:{secret}@edge.invalid:8000',
+            'bytes': 4321, 'measured_mbps': 3.2},
+        'health_check_history': [{'checked_at': NOW, 'status': 'dead', 'error_type': 'silent_audio',
+            'error': secret, 'details': {'mean_volume_db': -float('inf')}}]}
+    path = tmp_path / 'analysis.json'
+    path.write_text(json.dumps({'42': entry}))
+    import_analysis(store, path)
+    loaded = store.load([ITEM], history=True)['42']
+    assert loaded['details']['content']['mean_volume_negative_infinity'] is True
+    assert loaded['details']['content']['mean_volume_db'] is None
+    assert loaded['status'] == 'dead' and loaded['error_type'] == 'silent_audio'
+    assert loaded['stats']['width'] == 1920 and loaded['throughput']['bytes'] == 4321
+    assert secret not in json.dumps(loaded)
+    store.acquire('live')
+    store.flush({'42': entry}, 'live')
+    store.flush({'42': entry}, 'live', terminal=True)
+    store.release('live')
+    assert secret not in json.dumps(store.load([ITEM], history=True))
+    path = tmp_path / 'reliability.json'
+    path.write_text(json.dumps({'streams': {'42': {'stream_id': 42, 'last_event_at': NOW,
+        'recent_events': [{'timestamp': NOW, 'error_message': secret, 'event': 'channel_error'}]}}}))
+    import_auxiliary(store, path, kind='reliability')
+    with store.connection.cursor() as cursor:
+        for table in ('component', 'current', 'history', 'playback'):
+            cursor.execute(f'SELECT data::text FROM stream_sort_{table}')
+            assert all(secret not in row[0] and '-Infinity' not in row[0] for row in cursor.fetchall())
+
+
+@pytest.mark.parametrize('kind', ['analysis', 'reliability', 'sort'])
+def test_import_refuses_atomic_source_replacement_during_committed_work(store, tmp_path, monkeypatch, kind):
+    from stream_sorter import storage_import
+    values = {'analysis': {'42': {'stream_id': 42, 'm3u_account_id': 7}},
+        'reliability': {'streams': {'42': {'stream_id': 42, 'last_event_at': NOW}}},
+        'sort': {'sort_daily_rollups': {datetime.now(timezone.utc).date().isoformat(): {'applied_runs': 1}}}}
+    path = tmp_path / 'legacy.json'
+    path.write_text(json.dumps(values[kind]))
+    original_fence = store.fence
+    replaced = False
+    def fence(cursor, owner):
+        nonlocal replaced
+        original_fence(cursor, owner)
+        if not replaced:
+            replaced = True
+            replacement = tmp_path / 'replacement.json'
+            replacement.write_bytes(path.read_bytes())
+            replacement.replace(path)
+    monkeypatch.setattr(store, 'fence', fence)
+    with pytest.raises(storage.StorageError, match='source changed'):
+        if kind == 'analysis':
+            storage_import.import_analysis(store, path)
+        else:
+            storage_import.import_auxiliary(store, path, kind=kind)
+
+
+@pytest.mark.parametrize('maintenance', [False, True])
+def test_slow_core_batch_coordinates_registered_scan_or_maintenance_heartbeat(store, monkeypatch, maintenance):
+    import sys
+    from types import SimpleNamespace
+    from stream_sorter import analyzer
+    batch_started, heartbeat_waiting = threading.Event(), threading.Event()
+    failures = []
+    now = datetime.now(timezone.utc)
+    stream = SimpleNamespace(id=42, stream_stats_updated_at=None)
+    manager = SimpleNamespace(filter=lambda **kw: SimpleNamespace(select_for_update=lambda: [stream]))
+    monkeypatch.setitem(sys.modules, 'apps.channels.models', SimpleNamespace(Stream=SimpleNamespace(objects=manager)))
+    original_fence = store.fence
+    delayed = False
+    def fence(cursor, owner):
+        nonlocal delayed
+        original_fence(cursor, owner)
+        if not delayed:
+            delayed = True
+            batch_started.set()
+            assert heartbeat_waiting.wait(5)
+            cursor.execute('SELECT pg_sleep(2.3)')
+    monkeypatch.setattr(store, 'fence', fence)
+    save = Mock(return_value=True)
+    monkeypatch.setattr(analyzer, '_persist_dispatcharr_result', save)
+    with storage.RunLease(store) as run:
+        if not maintenance:
+            monkeypatch.setattr(storage, '_active_lease', run)
+        def renew():
+            worker_store = storage.PostgresStore()
+            try:
+                assert batch_started.wait(5)
+                heartbeat_waiting.set()
+                worker_store.heartbeat(run.owner)
+            except Exception as exc:
+                failures.append(exc)
+            finally:
+                worker_store.close_worker_connection()
+        thread = threading.Thread(target=renew)
+        thread.start()
+        try:
+            store.persist_core({42: {'status': 'alive', 'tested_at': now.isoformat()}}, run.owner, Mock())
+        finally:
+            thread.join(8)
+        assert not thread.is_alive() and not failures and not run.lost.is_set()
+        save.assert_called_once()
+        assert save.call_args.kwargs['stream'] is stream
+
+
+def test_live_callbacks_with_reversed_lock_arrival_keep_both_deltas(store, monkeypatch):
+    from contextlib import contextmanager
+    from stream_sorter import reliability
+    first_waiting, second_done = threading.Event(), threading.Event()
+    original = storage.PostgresStore.playback_event
+    @contextmanager
+    def event(instance, payload, resolver):
+        if threading.current_thread().name == 'callback-a':
+            first_waiting.set()
+            assert second_done.wait(5)
+        with original(instance, payload, resolver) as data:
+            yield data
+    monkeypatch.setattr(storage.PostgresStore, 'playback_event', event)
+    failures = []
+    def callback():
+        try:
+            response = reliability.record_runtime_event('channel_start', {'channel_id': 1, 'stream_id': 42},
+                settings={'storage_backend': 'postgresql'}, resolver=lambda sid, _: {'stream_id': sid, 'm3u_account_id': 7})
+            assert response['recorded']
+        except Exception as exc:
+            failures.append(exc)
+        finally:
+            connections['default'].close()
+    first = threading.Thread(target=callback, name='callback-a')
+    first.start()
+    try:
+        assert first_waiting.wait(5)
+        callback()
+    finally:
+        second_done.set()
+        first.join(5)
+    assert not first.is_alive() and not failures
+    assert store.playback([42])['streams']['42']['playback_starts'] == 2
+
+
+def _ordinary_history_reason_case(kind, now):
+    """Real ordinary-history producers for standalone SQL-module execution."""
+    from stream_sorter import incremental
+    item = {'id': 42, 'account_id': 7, 'name': 'Reason fixture',
+            'url': 'http://example.invalid/live'}
+    if kind == 'runtime_playback':
+        cache = {}
+        telemetry = {'streams': {'42': {'reliability_evidence': {
+            'updated_at': now.isoformat(), 'playback_seconds': 600},
+            'last_clean_playback_at': now.isoformat(), 'last_clean_playback_seconds': 600}}}
+        assert incremental._sync_runtime_playback_health([item], cache, telemetry,
+            min_playback_seconds=300, min_clean_playback_seconds=60, ttl_hours=24, now=now) == 1
+        entry, expected = cache['42'], 'runtime_playback'
+    else:
+        # Includes legacy content_* due categories, which the merger prefixes
+        # again, as well as the current content_check_reason output family.
+        result = {'status': 'alive', 'tested_at': now.isoformat(), 'stats': {'width': 1920},
+                  'details': {'content': {'measured': True, 'skipped': False}}}
+        incremental._attach_capture_diagnostic(result, incremental._capture_skip('reuse_disabled'))
+        previous = {'stats': {'width': 1920}}
+        if kind == 'placeholder_recovered':
+            previous.update(status='dead', error_type='placeholder_file',
+                dead_checked_at=(now - timedelta(hours=2)).isoformat(),
+                health_source='stream_sort_analyzer')
+        entry = incremental._merge_content_result(item, previous, result, analysis_reason=kind)
+        if kind == 'placeholder_recovered':
+            row = entry['health_check_history'][-1]
+            assert row['previous_status'] == 'dead' and row['terminal'] is True
+            assert entry['content_recovery_required'] is False
+            assert 'dead_checked_at' not in entry
+        expected = 'content_' + kind
+    assert entry['health_check_history'][-1]['reason'] == expected
+    return item, entry, expected
+
+
+
+@pytest.mark.parametrize('kind', ['content_ttl_expired', 'content_missing', 'missing', 'ttl_expired', 'placeholder_recovered', 'runtime_playback'])
+def test_ordinary_history_producer_reasons_survive_pg_history_and_report(store, tmp_path, kind):
+    from stream_sorter import incremental
+    now = datetime.now(timezone.utc)
+    item, entry, expected = _ordinary_history_reason_case(kind, now)
+    entry['details'] = {**entry.get('details', {}), 'untrusted': {
+        'reason': 'content_http://user:reason-secret@example.invalid/private'}}
+    # Ordinary live writes and the legacy importer share the strict encoder.
+    encoded = storage._dump(entry)
+    canonical = json.loads(encoded)
+    assert canonical['health_check_history'][-1]['reason'] == expected
+    assert canonical['details']['untrusted']['reason'] == 'other'
+    store.acquire('reason-live')
+    try:
+        store.flush({'42': entry}, 'reason-live')
+        assert store.load([item], owner='reason-live')['42']['details']['untrusted']['reason'] == 'other'
+        store.flush({'42': entry}, 'reason-live', terminal=True)
+    finally:
+        store.release('reason-live')
+    loaded = store.load([item], history=True)['42']
+    assert loaded['health_check_history'][-1]['reason'] == expected
+    assert loaded['health_daily_rollups'] == entry['health_daily_rollups']
+    assert loaded['status'] == 'alive'
+    if kind != 'runtime_playback':
+        assert loaded['details']['capture_reuse']['reason'] == 'reuse_disabled'
+        assert loaded['stats']['width'] == 1920
+    report = incremental._build_health_report([item], {'42': loaded}, now=now,
+        media_reason_counts={}, throughput_reason_counts={}, channels_selected=1)
+    assert report['status_patterns']['unstable_streams'][0]['last_reason'] == expected
+    assert report['observations']['history_rows'] == 1
+    with store.connection.cursor() as cursor:
+        cursor.execute("SELECT data->>'reason' FROM stream_sort_history WHERE stream_id=42 AND kind='health_check_history'")
+        assert cursor.fetchall() == [(expected,)]
+        for table in ('current', 'component', 'history'):
+            cursor.execute(f'SELECT data::text FROM stream_sort_{table}')
+            assert all('reason-secret' not in row[0] for row in cursor.fetchall())
+    # A second stream exercises legacy import of actual producer output rather
+    # than a hand-authored reason row, without mixing live/history identities.
+    legacy = {**entry, 'stream_id': 43}
+    path = tmp_path / 'legacy-reasons.json'
+    path.write_text(json.dumps({'43': legacy}))
+    import_analysis(store, path)
+    imported = store.load([{'id': 43, 'account_id': 7}], history=True)['43']
+    assert imported['health_check_history'][-1]['reason'] == expected
+    assert imported['details']['untrusted']['reason'] == 'other'
+    imported_report = incremental._build_health_report([{**item, 'id': 43}], {'43': imported}, now=now,
+        media_reason_counts={}, throughput_reason_counts={}, channels_selected=1)
+    assert imported_report['status_patterns']['unstable_streams'][0]['last_reason'] == expected
+    assert 'reason-secret' not in json.dumps(imported)

@@ -52,7 +52,7 @@ def choice(value, allowed):
     return value if isinstance(value, str) and value in allowed else None
 
 
-ERRORS = frozenset(('timeout', 'connection_refused', 'network_unreachable',
+ERRORS = frozenset(('ffprobe_option_error', '404_not_found', '403_forbidden', 'unsupported_protocol', 'timeout', 'connection_refused', 'network_unreachable',
     'stream_unreachable', 'server_error', 'invalid_stream', 'invalid_video_dimensions',
     'low_bitrate', 'placeholder_file', 'black_screen', 'frozen_video', 'silent_audio',
     'content_sample_incomplete', 'content_tool_unavailable', 'ffprobe_missing',
@@ -298,6 +298,7 @@ def probe(component, mode):
             start = time.monotonic()
             payload = {'started_at': utc(), 'component': component,
                 'mode': mode, 'phase': phase, 'wave': wave,
+                'operation_started': False if component == 'metadata' else None,
                 'stream_id': identity(item.get('id')), 'provider_id': identity(item.get('account_id')),
                 'profile_id': identity(item.get('m3u_profile_id')),
                 'channels': [{'channel_id': identity(row.get('channel_id')),
@@ -327,6 +328,8 @@ def probe(component, mode):
                         error_type=choice(raw.get('error_type') or raw.get('capture_code'), ERRORS),
                         outcome='returned' if result is not None else 'exception')
                     if component == 'metadata':
+                        if not payload['operation_started']:
+                            payload.update(mode='preflight', outcome='no_operation_started')
                         payload['selected_stats'] = normalized_stats(raw.get('stats') or {})
                     if component == 'content':
                         content = (raw.get('details') or {}).get('content') or raw

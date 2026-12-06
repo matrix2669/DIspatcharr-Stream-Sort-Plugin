@@ -995,3 +995,47 @@ Archive-abort cleanup uses an explicit result-disposal callback on the two combi
 
 
 ADR-025 source acceptance is established at `329ba52c15198fa16a098b0788c858fcb6f755b9` by completed independent review (R1-R5 closed) and original full media/PostgreSQL CI run `41135518859`. This supersedes the prior222141a deployment candidate only for the explicitly approved richer telemetry scope; it does not execute production cutover. Keep the operator's recording/viewer readiness gate, capture reuse disabled and the post-cutover Analyze-only scan serial. Performance/usefulness conclusions require collected production evidence; implementation/CI alone is not an impact result.
+
+# Reliability transaction correction — 2026-11-14
+
+Keep runtime attribution and scoring unchanged. Serialize cache updates using one normalized-path transaction and an ordered bounded queue for same-thread nested events/resets. Nested receipts mean queued, not persisted. This avoids both self-flock deadlock and stale outer snapshots overwriting inner writes. Use one 250 ms acquisition deadline across thread and process contention; busy events are explicitly not recorded, and reset failures must not claim success. The deadline does not bound owner ORM or filesystem work. Reject inherited transaction commits after fork and close inherited handles without unlocking the parent. Preserve cache bytes for ignored operations.
+
+The production self-wait was reported by the operator; the exact Python stack was not captured. Resolver callback reentry and an RLock-only lost update were reproduced locally, establishing reachable defects without claiming the unobserved production chain. The 256-operation queue aborts on overflow rather than silently discarding updates. Publication/deployment remain separately approved actions.
+
+## Stream Sort display name and compatibility (2026-11-17)
+
+The operator chose the display name `Stream Sort`. This is a presentation change only: retain the `stream_sorter` package, existing repository and registry slug, field and action IDs, runtime data paths, and saved settings. The 0.3.7 release supports Dispatcharr 0.33 and 0.34; future changes target 0.34 and later. This future target does not retroactively remove 0.33 support from 0.3.7.
+
+# ADR-026: Preserve current Dispatcharr contracts during PostgreSQL cutover
+
+## Authority and scope
+
+Accepted repair scope, 2026-12-06: the operator approved all findings in the current compatibility review, integration of released Stream Sort 0.3.7 fixes, validation and independent Astra review before deployment. This supplements ADR-023/024/025 and the 2026-11-14 reliability correction. It does not authorize a release, registry change or uncoordinated restart. Current 0.3.7 release fixes, display name, saved identities, reset truthfulness and current-clock fixtures are preserved. The untagged work branch is not a replacement artifact for the immutable 0.3.7 release.
+
+## Repair contracts
+
+- Preserve bounded JSON lock acquisition, ordered nested events/resets, ignored-file preservation and fork safety while retaining PostgreSQL event handling. Take ordinary live event processing time after serialization; explicitly supplied historical timestamps and import freshness guards remain distinct.
+- Retain exact provider reservation ownership until native release confirms completion. An explicit False means no decrement committed and permits at most three attempts per cleanup call. Subsequent bounded scheduler cleanup handles remaining known-uncommitted ownership and attempts every outstanding slot. An exception may mean an uncertain commit: fail visibly and refuse blind retries/double decrements. Never reset viewer counters or classify cleanup failure as dead media. Older native helpers returning None retain compatibility.
+- Normalize nonfinite numeric values at the shared PostgreSQL JSON boundary: store null plus explicit negative_infinity/positive_infinity/nan provenance; preserve negative-infinity audio indication and the already measured silence classification. Encode strict JSON. Sanitize regular current/component/history/playback/import evidence as well as the attempt archive: remove raw URL/header/credential/path/output fields, replace free diagnostics with finite categories and hash normalized edge hostname. Preserve numeric/state evidence and deterministic normalized encoding. This extends the privacy boundary, not the report or scoring windows.
+- Coordinate all same-owner fenced transactions with heartbeat before opening the transaction, one batch at a time, including maintenance/import leases. Retain database expiry/token fences. Return each worker renewal checkout before waits or media work; no transaction/guard/checkout may span provider processing. Preserve final worker cleanup and surface infrastructure errors.
+- Successful native metadata persistence merges analyzer fields into the locked current row, preserving audio_streams, audio_language and other native fields, timestamp protection and model save signals. Dead results retain the existing stats-clearing behavior; preservation cannot promote a dead stream or erase required content recovery.
+- Retain bounded media/throughput due-reason counts with completed scan summaries. Only exact matching scopes receive those counts; subset/older unavailable counts are explicit rather than invented zeros.
+- Attempt records distinguish metadata preflight/no-operation outcomes from actual subprocess launch attempts, including failed launches. These are not measured TCP/HTTP opening counts. Retry/attempt rows do not change completed health denominators.
+
+## Final import and activation boundary
+
+Use the independent review's coordinated event-free/drained alternative rather than implementing a new always-active distributed callback queue. Establish human viewer/recording readiness, pause scanning, finish/cancel old jobs, drain final playback callbacks and stop their executors before the final snapshot. Keep those executors stopped and the event-free interval in effect through final import, source verification and backend selection. An empty queue snapshot, paused schedule or absent viewers alone does not prove drainage. The operational runner must retain process/task/drain evidence or refuse activation.
+
+Imports read one open source inode and verify device/inode/size/mtime/ctime and SHA-256 before/after processing. Completed import receipts include source identity/fingerprint/stability. Immediately before explicit backend selection, verify those receipts against unchanged source files and stored import fingerprints using verify_imported_sources. Changed, replaced, removed or incompletely imported sources fail closed. Import verification never selects PostgreSQL, bypasses the callback boundary or silently resets a changed-source checkpoint. Original files and partially committed data remain available for diagnosis.
+
+A future continuously active cutover requires a separately reviewed callback queue/barrier design. The [coordinated cutover procedure](docs/postgresql-cutover.md) records the operational evidence required for the chosen alternative.
+
+## Validation, limits and review triggers
+
+Required source validation covers finite/redacted JSONB and legacy import, stable sources/final verification, explicit release failures and uncertainty, slow fenced core/maintenance batches, finite-pool renewal lifetime, metadata preservation, live callback ordering, report scope and attempt semantics. CI retains full media checks and a restricted-role PostgreSQL 16/Django 4.2 baseline, adding Python 3.13/Django 6/PostgreSQL 17 and Python 3.14 coverage. Matching library tests are not proof of the complete installed Linux/uWSGI/gevent lifecycle.
+
+Keep schema initialization explicit, JSON as the default, capture reuse disabled, detailed observations enabled for PostgreSQL, batched bounded RAM storage, current retention/TTL/scoring/retry rules and stream/provider attribution. Native task/service/capability redesign remains optional separate work. Before production activation require independent finished review, original exact-SHA CI, current-platform schema3/import/idempotence/backup restoration, native capacity/model/lifecycle checks, current disk/WAL/backup headroom and human viewer/recording coordination. Performance claims require measured post-cutover data.
+
+The completed repair review also requires preserving the finite ordinary-history categories emitted by content, runtime-playback and capture producers, independently of the narrower attempt-archive vocabulary. Include forced placeholder recovery; unknown/credential-bearing categories remain rejected. This corrects sanitization without changing classification or health denominators.
+
+Current-platform validation exposed a possible test-handshake deadlock; Astra reproduced that ordering deterministically. The corrected concurrency fixture synchronizes background arrival before the lease guard and forces early entry, retaining all original assertions, deadlines and the slow transaction. This is validation coordination only, not a new production heartbeat policy. Native bulk import/backup results and final-source SQL/positive archive proof are recorded separately in the validation report.

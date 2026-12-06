@@ -624,7 +624,7 @@ def _notify(message: str) -> None:
         send_websocket_update(
             "updates",
             "update",
-            {"type": "plugin", "plugin": "Dispatcharr Stream Sort", "message": message},
+            {"type": "plugin", "plugin": "Stream Sort", "message": message},
         )
     except Exception:
         pass
@@ -826,9 +826,16 @@ def _postgres_health_report(settings):
     if latest is None:
         return {}
     cache = store.load(items, history=True)
+    summary = latest[1]
+    scope_matches = summary.get('reason_scope_matches') is True
+    reasons_available = scope_matches and 'media_reason_counts' in summary and 'throughput_reason_counts' in summary
     report = _build_health_report(items, cache, now=datetime.now(timezone.utc),
-        media_reason_counts={}, throughput_reason_counts={},
+        media_reason_counts=summary.get('media_reason_counts', {}) if reasons_available else {},
+        throughput_reason_counts=summary.get('throughput_reason_counts', {}) if reasons_available else {},
         channels_selected=len({row.channel_id for row in rows}))
+    report['reasons']['availability'] = 'available' if reasons_available else 'unavailable_for_selected_scope'
+    if not reasons_available:
+        report['reasons'].update(media_due=None, throughput_due=None)
     report.update({'generated_at': latest[0].isoformat(), 'filters': filters,
                    'storage_backend': 'postgresql'})
     return report
@@ -1581,7 +1588,14 @@ def _run_reset_statistics_action(*, include_history: bool) -> dict:
                 continue
 
         if include_history:
-            reset_reliability_cache(RELIABILITY_PATH)
+            try:
+                reliability_reset = reset_reliability_cache(RELIABILITY_PATH)
+            except Exception as exc:
+                return {"status": "error", "message": f"Scan data reset, but runtime history reset failed: {exc}",
+                        "removed_paths": removed, "reliability_reset": False}
+            if not reliability_reset:
+                return {"status": "error", "message": "Scan data reset; runtime history reset was queued and is not yet persisted.",
+                        "removed_paths": removed, "reliability_reset": False}
 
         scope = "scan data and all runtime history" if include_history else "scan data only"
         return {

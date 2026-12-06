@@ -1,15 +1,20 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+import threading
+
+from .storage import StorageError
 from typing import Any, Iterable, Mapping
 
 
-@dataclass(frozen=True)
+@dataclass
 class DispatcharrReservation:
     profile_id: int
     reserved: bool
     url: str
     user_agent: str
+    _release_state: str = field(default='held', init=False, repr=False, compare=False)
+    _release_lock: Any = field(default_factory=threading.Lock, init=False, repr=False, compare=False)
 
 
 class DispatcharrCapacityManager:
@@ -37,6 +42,8 @@ class DispatcharrCapacityManager:
         self.resolve_live_stream_url = resolve_live_stream_url
         self.logger = logger
         self._warned: set[tuple[str, int]] = set()
+        self._pending_releases = {}
+        self._pending_guard = threading.Lock()
 
     def _warn_once(self, reason: str, object_id: int, message: str, *args) -> None:
         key = (reason, object_id)
@@ -57,7 +64,7 @@ class DispatcharrCapacityManager:
             user_agent = profile.m3u_account.get_user_agent_string()
         except Exception as exc:
             if reserved:
-                self.release_profile_slot(int(profile.id), self.redis_client)
+                self.release(DispatcharrReservation(int(profile.id), True, '', ''))
             self._warn_once(
                 "resolve_error",
                 int(profile.id),
@@ -68,7 +75,7 @@ class DispatcharrCapacityManager:
             return None
         if not url:
             if reserved:
-                self.release_profile_slot(int(profile.id), self.redis_client)
+                self.release(DispatcharrReservation(int(profile.id), True, '', ''))
             self._warn_once(
                 "empty_url",
                 int(profile.id),
@@ -167,17 +174,47 @@ class DispatcharrCapacityManager:
         prepared["m3u_profile_id"] = reservation.profile_id
         return prepared
 
-    def release(self, reservation: DispatcharrReservation | None) -> None:
+    def release(self, reservation: DispatcharrReservation | None) -> bool:
         if reservation is None or not reservation.reserved:
-            return
-        try:
-            self.release_profile_slot(reservation.profile_id, self.redis_client)
-        except Exception as exc:
-            self.logger.error(
-                "[Analyze Capacity] Could not release M3U profile %s: %s",
-                reservation.profile_id,
-                exc,
-            )
+            return True
+        with reservation._release_lock:
+            with self._pending_guard:
+                self._pending_releases[id(reservation)] = reservation
+            if reservation._release_state == 'released':
+                with self._pending_guard:
+                    self._pending_releases.pop(id(reservation), None)
+                return True
+            if reservation._release_state == 'uncertain':
+                raise StorageError('Native capacity release outcome uncertain; automatic retry refused')
+            # False is explicitly uncommitted in Dispatcharr. Exceptions may
+            # follow a successful decrement, so never retry those automatically.
+            for _ in range(3):
+                try:
+                    result = self.release_profile_slot(reservation.profile_id, self.redis_client)
+                except Exception as exc:
+                    reservation._release_state = 'uncertain'
+                    self.logger.error('[Analyze Capacity] M3U profile %s release outcome uncertain', reservation.profile_id)
+                    raise StorageError('Native capacity release outcome uncertain') from exc
+                if result is not False:  # Older supported native helpers return None.
+                    reservation._release_state = 'released'
+                    with self._pending_guard:
+                        self._pending_releases.pop(id(reservation), None)
+                    return True
+            self.logger.error('[Analyze Capacity] M3U profile %s release failed after bounded retries', reservation.profile_id)
+            raise StorageError('Native capacity release failed; reservation remains owned')
+
+    def release_pending(self):
+        """One bounded final cleanup, including failed URL-resolution cleanup."""
+        with self._pending_guard:
+            reservations = list(self._pending_releases.values())
+        failure = None
+        for reservation in reservations:
+            try:
+                self.release(reservation)
+            except StorageError as exc:
+                failure = failure or exc
+        if failure is not None:
+            raise failure
 
 
 def build_capacity_manager(items: Iterable[Mapping[str, Any]], *, logger) -> DispatcharrCapacityManager:

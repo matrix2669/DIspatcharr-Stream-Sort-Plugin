@@ -8,6 +8,7 @@ Before deleting a branch, record user-visible results in `CHANGELOG.md` and dura
 
 | Branch | Type | Status | Base | Target | Purpose |
 |---|---|---|---|---|---|
+| `release/v0.3.7` | release | local candidate | `dev` at `c29b9fa` | `dev` / `main` | Prepare stable version and display branding; publication and live validation remain pending. |
 | `main` | long-lived | active | historical repository root | approved stable releases | Reserved stable-release branch; currently carries the released `0.3.6` baseline. |
 | `dev` | long-lived | active | `main` | `main` | Integrates and validates the next beta and stable release. |
 | `feature/storage-efficiency-review` | short-lived | active | `dev` at `8d3afff` | `dev` | Reduce avoidable persistence and evaluate PostgreSQL storage and shared captures. |
@@ -20,9 +21,11 @@ Before deleting a branch, record user-visible results in `CHANGELOG.md` and dura
 
 ### `feature/storage-efficiency-review`
 
-- **2026-12-06 review disposition: hold cutover.** Runtime `329ba52` remains the historical reviewed source, not a current deployable candidate. Installed Dispatcharr is 0.34.1 and Stream Sort is released 0.3.7 at `c2a117f`, still JSON-backed. Preserve the newer reliability repair, resolve the independent P1/P2 findings and expired test fixture, and refresh current-stack/exact-revision validation before implementation acceptance. [Review and validation](docs/storage-compatibility-review-20261206.md). This checkpoint changes documentation/standards only; no source integration, release, registry change, migration, reload or scan.
+- **2026-12-06 repair checkpoint:** integrated current released `c2a117f` and resolved R1–R10 plus N1 under ADR-026. Astra accepts production code at tree733a378 and the deterministic test correction at treee7b86ba. Final local459 media/unit,46 standard and46 copied-pool SQL cases pass; current installed PostgreSQL17.12 also passes46 cases, full-data schema3 import/idempotence and native metadata/backup checks. [Validation and exact review inputs](docs/storage-repair-validation-20261206.md). Original full CI for the exact checkpoint is required; GitHub checks are authoritative. No release, registry promotion or production deployment.
 
-- Current source status: ADR-025 schema3 detailed-observation archive is implemented and independently reviewed at tree `8bb353828a918313b3de3af02f1fc35947ea75b6`; R1-R5 are closed after two bounded repair waves. Local full suite363 passed/one PostgreSQL module skipped; module now contains33 real database cases. Accepted implementation `329ba52c15198fa16a098b0788c858fcb6f755b9` passed original full CI run `41135518859`: media/unit job `124336877156` and PostgreSQL job `124336876913` (33 passed in8.96s). Schema2 checkpoints `db18345`/`222141a` and their live rehearsals remain accepted historical evidence, not schema3 migration proof. Production remains JSON-backed; recording/viewer readiness and explicit installed-platform schema3 migration/backup checks remain cutover gates. Capture reuse stays disabled.
+- **Historical initial 2026-12-06 review disposition (superseded by repair checkpoint above): hold cutover.** Runtime `329ba52` remains the historical reviewed source, not a current deployable candidate. Installed Dispatcharr is 0.34.1 and Stream Sort is released 0.3.7 at `c2a117f`, still JSON-backed. Preserve the newer reliability repair, resolve the independent P1/P2 findings and expired test fixture, and refresh current-stack/exact-revision validation before implementation acceptance. [Review and validation](docs/storage-compatibility-review-20261206.md). This checkpoint changes documentation/standards only; no source integration, release, registry change, migration, reload or scan.
+
+- Historical 2026-10-30 source status: ADR-025 schema3 detailed-observation archive is implemented and independently reviewed at tree `8bb353828a918313b3de3af02f1fc35947ea75b6`; R1-R5 are closed after two bounded repair waves. Local full suite363 passed/one PostgreSQL module skipped; module now contains33 real database cases. Accepted implementation `329ba52c15198fa16a098b0788c858fcb6f755b9` passed original full CI run `41135518859`: media/unit job `124336877156` and PostgreSQL job `124336876913` (33 passed in8.96s). Schema2 checkpoints `db18345`/`222141a` and their live rehearsals remain accepted historical evidence, not schema3 migration proof. Production remains JSON-backed; recording/viewer readiness and explicit installed-platform schema3 migration/backup checks remain cutover gates. Capture reuse stays disabled.
 - Base: `dev` at `8d3afff3bdd0bc0dbc780f211065d81f4da75149`.
 - Scope: ten-second UI status persistence and startup RAM imports under ADR-023; subsequently authorized phase-boundary PostgreSQL batches, targeted re-query and bounded capture reuse under ADR-024, with explicit schema/migration lifecycle and isolated validation.
 - Ownership: one bounded implementation worker owns plugin/incremental changes and focused tests; coordinator owns documentation and integration; independent review follows completed implementation.
@@ -168,3 +171,20 @@ Before cleanup, the legacy `dev-test`, checkpoint, and duplicate `noop-check` br
 - Validation: 159 source tests on the release tree and public archive, Python compilation, manifest parsing, standards reconciliation, project validation, byte-verified manual ZIP and checksum, registry workflows `33138596704` and `33138696338`, public raw manifests, and managed installations pass; the attached ZIP also passed a controlled Dispatcharr manual import as trusted loaded `0.3.6`, followed by successful restoration to managed stable repository 3
 - Completion: tag `v0.3.6` remains pinned to `bbae86f2ded0a1bcd09d2906e0530e70380ce5a4`; source `main` promotion is `d16af98828fa8428cccea73e7dda672f7998fe24`; GitHub Release, `dev` and `main` registry publication, and stable repository 3 deployment are complete
 - Started: `2026-08-27`
+
+### `fix/manual/reliability-bounded-lock`
+
+- Type: short-lived local fix branch
+- Base: `dev` at `8d3afff3bdd0bc0dbc780f211065d81f4da75149` (`0.3.7-beta.1`)
+- Target: `dev`, only after separate publication/integration approval
+- Scope: bounded reliability-cache locking, safe nested event callbacks, contention and reentrancy regression tests
+- Evidence: operator reports four uWSGI workers blocked and one process holding and waiting on the reliability lock; actual Python stack unavailable
+- Causal limit: ORM-triggered reentry is a hypothesis until reproduced locally; no claim that the production callback path was captured
+- Exclusions: live operations, provider connections, scoring changes, settings, registry/version publication and deployment
+- Status: local completed candidate; 177 tests, compilation, diff checks and independent Astra review pass; publication/dev integration and deployment approved by operator on 2026-11-14; beta.2 exact-commit CI pending
+
+### `release/v0.3.7`
+
+- Base: source `dev` at `c29b9fa`; `main` is an ancestor.
+- Scope: stable version metadata, display-name change, compatibility statement, and current workspace standards reconciliation. Preserve package/registry identity and settings.
+- Validation: full local Python test suite and compilation pass; the dated test fixture was refreshed to use the real clock for retention. Release CI, exact registry archive, and Dispatcharr install/update validation are pending. No tag, remote push, registry change, Release, or live installation has occurred in this preparation.

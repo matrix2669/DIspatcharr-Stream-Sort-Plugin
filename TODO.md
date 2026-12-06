@@ -1,5 +1,7 @@
 # Stream Sort TODO
 
+- [ ] Complete approved beta.2 exact-commit CI, dev publication and installation verification for the independently reviewed reliability-lock fix. Local validation: 177 tests pass.
+
 - [ ] Add a Dispatcharr-supported playback exclusion mechanism if core exposes one; keep current dead-stream handling report-only and non-destructive.
 - [ ] Simplify the settings UI and scoring, possibly using select boxes with values from -5 to +5.
 - [ ] Add multi-line input boxes for prefix rules.
@@ -75,10 +77,18 @@ Status: Draft and deferred until Stream Sort's base analysis, retry, TTL, report
 
 ## Reopened PostgreSQL cutover review — 2026-12-06
 
-- [ ] Preserve current 0.3.7 release fixes/name/compatibility and resolve reliability integration against the prepared storage branch.
-- [ ] Resolve the seven P1 and three P2 items in [the independent review](docs/storage-independent-review-20261206.md), with regression tests and independent verification; the event-cutover gap may be satisfied by a proven event-free/drained boundary.
-- [ ] Carry forward the already released current-clock fixture correction and add repeatable current-stack coverage (Django 6 / current pooled adapter; installed PostgreSQL 17.12 acceptance remains separate).
+- [x] Preserve current 0.3.7 release fixes/name/compatibility and resolve reliability integration against the prepared storage branch.
+- [x] Resolve the seven P1 and three P2 items in [the independent review](docs/storage-independent-review-20261206.md), with regression tests and independent verification; the event-cutover gap may be satisfied by a proven event-free/drained boundary.
+- [x] Carry forward the already released current-clock fixture correction and add repeatable current-stack coverage (Django 6 / current pooled adapter; installed PostgreSQL 17.12 acceptance remains separate).
 - [ ] Refresh data/clone/WAL/backup headroom; rehearse schema 3, fresh import/idempotence, callback boundary, metadata preservation, lease contention, reservation cleanup and fingerprinted native backup/restore on the current platform.
 - [ ] Rebuild/verify the accepted exact source artifact, coordinate viewers/recordings, and only then execute PostgreSQL cutover plus serial Analyze-only comparison (capture reuse off, detailed observations on).
 
 Review-only checkpoint; no implementation or production change. Earlier acceptance is historical. [Current findings and test outcomes](docs/storage-compatibility-review-20261206.md).
+
+### Repair handoff
+
+The 0.3.7 integration and R1-R10 source/regression work are implemented under ADR-026.402 full media/unit and40+40 standard/copied-pool database cases pass locally. Check off final repair acceptance only after the finished Astra verification and original exact-head CI; current-platform rehearsal, callback-drain evidence and viewer coordination remain open operational gates. No deployment or registry/source promotion was performed.
+
+### Accepted repair and validation checkpoint
+
+Astra closes R1–R10 and N1; the separately confirmed test-handshake race is corrected without changing production lease behavior. Final local459+46+46 and native46 SQL cases pass. Isolated full-data import/idempotence, actual metadata saves and fingerprinted native backup restoration pass; positive schema3 archive rows also restore. [Exact evidence, failed attempts and remaining operational gates](docs/storage-repair-validation-20261206.md). Original complete exact-checkpoint CI is required before deployment; do not substitute a previous run. No provider scan, backend activation, service reload, registry change or release has occurred.

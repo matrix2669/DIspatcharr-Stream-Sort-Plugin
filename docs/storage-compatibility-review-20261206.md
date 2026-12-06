@@ -1,5 +1,7 @@
 # Storage cutover compatibility review — 2026-12-06
 
+Historical initial review. The [accepted corrective review and validation](storage-repair-validation-20261206.md) supersedes its source-level hold; operational activation gates remain.
+
 This is a review of the prepared implementation, not a production deployment or renewed source acceptance. No service reload, provider probe, production schema change, backend change, schedule edit or data reset was performed.
 
 ## Reviewed identities and current state

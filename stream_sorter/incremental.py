@@ -1532,9 +1532,10 @@ class _ProviderSlot:
     def release(self):
         with self.lock:
             if self.held:
-                self.held = False
                 if self.manager is not None:
-                    self.manager.release(self.reservation)
+                    if self.manager.release(self.reservation) is False:
+                        raise storage.StorageError('Provider reservation release was not committed')
+                self.held = False
 
     def prepared(self):
         prepared = (self.manager.prepare_item(self.item, self.reservation)
@@ -1598,6 +1599,7 @@ def _fair_account_futures(
     worker_count = max(1, int(max_workers))
     futures = {}
     unconsumed = {}
+    owned_slots = set()
     try:
         with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix=thread_name_prefix) as executor:
             while futures or any(queues[key] for key in account_order):
@@ -1634,6 +1636,7 @@ def _fair_account_futures(
                             continue
                         item = queues[key].popleft()
                         slot = _ProviderSlot(capacity_manager, item, reservation)
+                        owned_slots.add(slot)
                         try:
                             worker_item = slot.prepared()
                             item["_observation_profile_id"] = worker_item.get("m3u_profile_id")
@@ -1692,7 +1695,12 @@ def _fair_account_futures(
                 for future in done:
                     item, key, slot = futures.pop(future)
                     running[key] -= 1
-                    slot.release()
+                    try:
+                        slot.release()
+                    except storage.StorageError as exc:
+                        storage_failure = exc
+                    if not slot.held:
+                        owned_slots.discard(slot)
                     failure = future.exception()
                     if failure is not None and not unconsumed.get(future):
                         unconsumed.pop(future, None)
@@ -1724,10 +1732,18 @@ def _fair_account_futures(
                 except Exception as exc:
                     cleanup_error = cleanup_error or exc
         unconsumed.clear()
-        for _item, _key, slot in futures.values():
-            slot.release()
+        for slot in owned_slots:
+            try:
+                slot.release()
+            except Exception as exc:
+                cleanup_error = cleanup_error or exc
+        if capacity_manager is not None and hasattr(capacity_manager, 'release_pending'):
+            try:
+                capacity_manager.release_pending()
+            except Exception as exc:
+                cleanup_error = cleanup_error or exc
         if cleanup_error is not None:
-            raise storage.StorageError('Unconsumed capture result cleanup failed') from cleanup_error
+            raise storage.StorageError('Provider/capture cleanup failed') from cleanup_error
     if archive:
         archive.flush(force=True)
 
@@ -3868,6 +3884,8 @@ def analyze_assigned_streams(
     logger.info('[Analyze Capture] summary=%s', json.dumps(capture_summary, sort_keys=True))
     result = {
         'capture_reuse': capture_summary,
+        "media_reason_counts": dict(media_reason_counts),
+        "throughput_reason_counts": dict(throughput_reason_counts),
         "streams_analyzed": total,
         "streams_selected": total,
         "media_checked": len(media_checked_ids),

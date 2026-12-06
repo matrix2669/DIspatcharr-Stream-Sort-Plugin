@@ -289,7 +289,7 @@ def probe_stream(
     try:
         response = urllib.request.urlopen(request, timeout=timeout_seconds)
         try:
-            edge_host = urllib.parse.urlparse(response.geturl()).netloc or None
+            edge_host = urllib.parse.urlparse(response.geturl()).hostname or None
         except Exception:
             pass
         try:

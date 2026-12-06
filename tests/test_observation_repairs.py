@@ -50,7 +50,7 @@ def test_mid_phase_archive_commit_longer_than_lock_timeout_does_not_lose_lease(m
             self.ids, self.delayed, self.renewals = set(), False, 0
             self.close_worker_connection = Mock()
         @contextmanager
-        def transaction(self):
+        def transaction(self, owner=None):
             cursor = Cursor(self)
             self.thread_state.in_transaction = True
             try:
@@ -586,7 +586,7 @@ def test_disposal_failure_still_attempts_every_other_capture_and_releases_every_
         if result[1] == str(case.created[0]):
             raise PermissionError('fixture unlink failure')
         incremental._discard_combined_capture_result(result)
-    with pytest.raises(storage.StorageError, match='Unconsumed capture result cleanup failed'):
+    with pytest.raises(storage.StorageError, match='Provider/capture cleanup failed'):
         list(incremental._fair_account_futures(case.items, case.worker, max_workers=4,
             thread_name_prefix='stream-sort-combined-capture', capacity_manager=case.capacity,
             discard_result=dispose))

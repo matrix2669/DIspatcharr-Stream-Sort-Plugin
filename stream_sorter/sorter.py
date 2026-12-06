@@ -700,7 +700,7 @@ def sort_channels(
         payload.update({'storage_backend': 'postgresql', 'report_path': None})
         if apply:
             run.ensure()
-            with store.transaction() as cursor:
+            with store.transaction(run.owner) as cursor:
                 store.fence(cursor, run.owner)
                 if rows_to_update:
                     ChannelStream.objects.bulk_update(rows_to_update, ['order'], batch_size=100)

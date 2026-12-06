@@ -29,7 +29,7 @@ def workflow(pg_scan, monkeypatch):
     context.store.save_sort = Mock()
     context.store.check_schema = Mock()
     context.store.fence = Mock()
-    context.store.transaction = lambda: nullcontext(Mock())
+    context.store.transaction = lambda owner=None: nullcontext(Mock())
     context.store.latest_scan = Mock(return_value=(context.now, {}))
     context.store.sort_report = Mock(return_value={'sort_history': [{
         'generated_at': context.now.isoformat(), 'channels_changed': 1,

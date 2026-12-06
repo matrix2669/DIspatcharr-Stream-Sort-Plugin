@@ -394,6 +394,7 @@ def analyze_stream(raw_url: str, *, stream_id: Any, stream_name: str, settings: 
     cmd.extend(['-analyzeduration', str(probe_timeout * 1000000), '-probesize', '10000000', '-show_streams', '-show_packets', '-show_format', '-read_intervals', f'%+{analysis_duration}', clean_url])
     started = time.monotonic()
     try:
+        observations.details(operation_started=True)
         completed = subprocess.run(cmd, capture_output=True, text=True, timeout=total_timeout)
     except subprocess.TimeoutExpired:
         return {**base, 'error_type': 'timeout', 'error': f'Connection timeout after {total_timeout} seconds', 'details': {'probe_elapsed_seconds': round(time.monotonic() - started, 3)}}
@@ -586,18 +587,19 @@ class _PerAccountStartLimiter:
                 wait_for = eligible - now
             time.sleep(min(wait_for, 0.25))
 
-def _persist_dispatcharr_result(stream_id: int, result: Mapping[str, Any], logger) -> bool:
+def _persist_dispatcharr_result(stream_id: int, result: Mapping[str, Any], logger, *, stream=None) -> bool:
     status = str(result.get('status') or '').lower()
     if status == 'skipped':
         return False
     try:
         from apps.channels.models import Stream
         from django.utils import timezone as django_timezone
-        stream = Stream.objects.filter(id=stream_id).first()
+        if stream is None:
+            stream = Stream.objects.filter(id=stream_id).first()
         if stream is None:
             logger.warning('[Analyze] stream=%s disappeared before metadata update', stream_id)
             return False
-        stream.stream_stats = dict(result.get('stats') or {}) if status == 'alive' else {}
+        stream.stream_stats = {**dict(stream.stream_stats or {}), **dict(result.get('stats') or {})} if status == 'alive' else {}
         # Dispatcharr owns is_stale as provider-refresh lifecycle state. It is
         # not a playback exclusion flag, so analyzer health remains in the
         # plugin cache/report until Dispatcharr exposes a supported health API.

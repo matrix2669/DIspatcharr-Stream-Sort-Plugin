@@ -7,13 +7,16 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ['3.12', '3.13', '3.14']
     env:
       REQUIRE_MEDIA_TESTS: '1'
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
+          python-version: ${{ matrix.python }}
       - run: sudo apt-get update
       - run: sudo apt-get install -y ffmpeg
       - run: python -m pip install --upgrade pip pytest
@@ -21,9 +24,21 @@ jobs:
       - run: python -m pytest
   postgres:
     runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - python: '3.12'
+            django: 'Django>=4.2,<5'
+            postgres: '16'
+          - python: '3.13'
+            django: 'Django>=6,<7'
+            postgres: '17'
+          - python: '3.14'
+            django: 'Django>=6,<7'
+            postgres: '17'
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres }}
         env:
           POSTGRES_PASSWORD: disposable-admin
           POSTGRES_DB: stream_sort_test
@@ -44,8 +59,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: '3.12'
-      - run: python -m pip install -r requirements-dev.txt
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -r requirements-dev.txt "${{ matrix.django }}"
       - name: Grant plugin table ownership to restricted disposable role
         env:
           PGPASSWORD: disposable-admin

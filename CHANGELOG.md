@@ -4,7 +4,7 @@
 
 ### Added
 
-- Add opt-in PostgreSQL schema version 2 through Django's existing connection, explicit initialization/upgrades, resumable legacy statistics import, and bounded history pruning.
+- Add opt-in PostgreSQL schema version 3 through Django's existing connection, explicit initialization/upgrades, resumable legacy statistics import, and bounded history pruning.
 - Batch phase results and query affected stream IDs before downstream decisions, with separate terminal and intermediate state, owner-token fencing, heartbeat, and playback-owned evidence.
 - Support PostgreSQL Analyze + Sort, scoped sorting, health/sort history and TTL actions without rewriting historical JSON files.
 - Add optional bounded RAM capture reuse with local metadata/content analysis, live acquisition throughput measurement, direct fallback, and reservation release before local processing.
@@ -15,9 +15,25 @@
 - Buffer startup analysis imports until the existing final checkpoint, avoiding repeated full-history rewrites while preserving completed work on cooperative cancellation.
 - Throttle persistent UI progress to ten seconds within a phase while retaining immediate phase/final status and all individual system log entries.
 
+### Fixed
+
+- Preserve the released reliability locking repair while integrating PostgreSQL playback events.
+- Confirm provider-slot releases, normalize nonfinite/redacted database evidence, verify stable final imports, coordinate fenced batch/heartbeat transactions and return worker connections before provider work.
+- Preserve native audio metadata and live playback counter updates; retain report due-reason counts and distinguish preflight archive rows.
+
 ### Documentation
 
 - Evaluate PostgreSQL table ownership, migration lifecycle, batched observations, fenced run leases, concurrent playback writes, and a shared-memory media capture experiment in ADR-023. Database migration and provider-connection changes remain pending evaluation and acceptance.
+
+## 0.3.7 - 2026-11-17
+
+- Rename the displayed plugin to Stream Sort without changing its package or saved-setting identity.
+- Include the telemetry retention and reliability locking fixes from 0.3.7 beta.1 and beta.2 below.
+- Support Dispatcharr 0.33 and 0.34 in this release; future changes target 0.34 and later.
+
+## 0.3.7-beta.2 - 2026-11-14
+
+- Bound reliability-cache contention and safely queue nested runtime events/resets without losing updates. Preserve ignored-event files and parent lock ownership across forks. Report busy events and partial reset failures truthfully.
 
 ## 0.3.7-beta.1 - 2026-09-02
 

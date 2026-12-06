@@ -1,6 +1,8 @@
 """Explicit resumable legacy analysis import; originals are never modified."""
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
+import os
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +12,75 @@ from .storage import BATCH_SIZE, RunLease, StorageError, _current, _dump
 MAX_ENTRY_BYTES = 16 * 1024 * 1024
 
 
+def _source_identity(stat):
+    return [stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns]
+
+
+def _source_digest(handle):
+    handle.seek(0)
+    digest = hashlib.sha256()
+    for chunk in iter(lambda: handle.read(65536), ''):
+        digest.update(chunk.encode('utf-8'))
+    handle.seek(0)
+    return digest.hexdigest()
+
+
+@contextmanager
+def stable_source(path):
+    """Reject in-place edits and atomic replacements, including the open inode.
+
+    This proves source stability only, never that callback queues were drained.
+    Callers must establish an event-free/drained interval and keep it through
+    final verification and explicit backend selection.
+    """
+    with open(path, encoding='utf-8', newline='') as handle:
+        initial = _source_identity(os.fstat(handle.fileno()))
+        fingerprint = _source_digest(handle)
+        def verify():
+            current_digest = _source_digest(handle)
+            try:
+                current = _source_identity(os.stat(path))
+                opened = _source_identity(os.fstat(handle.fileno()))
+            except OSError as exc:
+                raise StorageError('Legacy source disappeared during import; selection refused') from exc
+            if current != initial or opened != initial or current_digest != fingerprint:
+                raise StorageError('Legacy source changed during import; selection refused')
+        verify()
+        receipt = {'fingerprint': fingerprint, 'source_identity': initial}
+        yield handle, receipt
+        verify()
+        receipt['source_stable'] = True
+
+
+def verify_imported_sources(store, paths, receipts):
+    """Recheck immediately before manual selection inside the drained interval.
+
+    Matching hashes alone do not prove an event-free/drained callback boundary.
+    No settings change or backend selection is performed here.
+    """
+    verified = {}
+    for kind, path in paths.items():
+        prior = (receipts or {}).get(kind)
+        if not Path(path).exists():
+            if prior and prior.get('status') != 'absent':
+                raise StorageError('Imported legacy source is now absent')
+            verified[kind] = {'status': 'absent'}
+            continue
+        if not prior or prior.get('source_stable') is not True:
+            raise StorageError('Completed stable import receipt required before selection')
+        with stable_source(path) as (_handle, snapshot):
+            with store.transaction() as cursor:
+                cursor.execute('SELECT fingerprint FROM stream_sort_import WHERE source = %s', ['legacy_' + kind])
+                row = cursor.fetchone()
+            if not row or row[0] != snapshot['fingerprint']:
+                raise StorageError('Final legacy fingerprint differs from imported snapshot; selection refused')
+            if prior and (prior.get('fingerprint') != snapshot['fingerprint'] or
+                          prior.get('source_identity') != snapshot['source_identity']):
+                raise StorageError('Legacy source identity changed after import; selection refused')
+        verified[kind] = snapshot
+    return verified
+
+
 def iter_entries(path):
     """Stream top-level JSON entries with a hard per-entry memory limit.
 
@@ -17,7 +88,7 @@ def iter_entries(path):
     entries are refused explicitly instead of loading the whole cache.
     """
     decoder = json.JSONDecoder()
-    with open(path, encoding='utf-8') as source:
+    with nullcontext(path) if hasattr(path, 'read') else open(path, encoding='utf-8') as source:
         buffer = ''
         ended = False
 
@@ -82,49 +153,46 @@ def iter_entries(path):
 
 def import_analysis(store, path):
     path = Path(path)
-    digest = hashlib.sha256()
-    with path.open('rb') as handle:
-        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
-            digest.update(chunk)
-    fingerprint = digest.hexdigest()
     source_key = 'legacy_analysis'
     imported = 0
-    with RunLease(store) as run:
-        with store.transaction() as cursor:
-            store.fence(cursor, run.owner)
-            cursor.execute('SELECT fingerprint, last_key FROM stream_sort_import WHERE source = %s', [source_key])
-            checkpoint = cursor.fetchone()
-            if checkpoint and checkpoint[0] != fingerprint:
-                raise StorageError('Legacy analysis changed since import started; refusing to mix snapshots')
-            completed = int(checkpoint[1]) if checkpoint and checkpoint[1] is not None else -1
-            cursor.execute('INSERT INTO stream_sort_import VALUES (%s, %s, NULL) ON CONFLICT DO NOTHING', [source_key, fingerprint])
-        for position, (sid, entry) in enumerate(iter_entries(path)):
-            if position <= completed:
-                continue
-            if entry.get('stream_id') is not None and str(entry['stream_id']) != sid:
-                raise StorageError('Legacy stream identity does not match its key')
-            for kind in ('health_check_history', 'throughput_check_history'):
-                rows = entry.get(kind) or []
-                for offset in range(0, len(rows), BATCH_SIZE):
-                    run.ensure()
-                    with store.transaction() as cursor:
-                        store.fence(cursor, run.owner)
-                        for row in rows[offset:offset + BATCH_SIZE]:
-                            # Deterministic record identity survives retries and
-                            # partial imports; every legacy health row has its
-                            # own historical run identity.
-                            event_id = hashlib.sha256(_dump([fingerprint, sid, kind, row]).encode()).hexdigest()
-                            cursor.execute('INSERT INTO stream_sort_history VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [event_id, f'legacy:{event_id}', int(sid), entry.get('m3u_account_id'), kind, row.get('checked_at'), _dump(row)])
-                        store.fence(cursor, run.owner)
-            with store.transaction() as cursor:
+    with stable_source(path) as (handle, source_snapshot):
+        fingerprint = source_snapshot['fingerprint']
+        with RunLease(store) as run:
+            with store.transaction(run.owner) as cursor:
                 store.fence(cursor, run.owner)
-                cursor.execute('INSERT INTO stream_sort_current VALUES (%s, %s, %s::jsonb) ON CONFLICT (stream_id) DO NOTHING', [int(sid), entry.get('m3u_account_id'), _dump(_current(entry))])
-                for day, data in (entry.get('health_daily_rollups') or {}).items():
-                    cursor.execute('INSERT INTO stream_sort_rollup VALUES (%s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [int(sid), day, _dump(data)])
-                cursor.execute('INSERT INTO stream_sort_import VALUES (%s, %s, %s) ON CONFLICT (source) DO UPDATE SET last_key = EXCLUDED.last_key', [source_key, fingerprint, str(position)])
-                store.fence(cursor, run.owner)
-            imported += 1
-    return {'imported_streams': imported, 'fingerprint': fingerprint, 'original_preserved': True,
+                cursor.execute('SELECT fingerprint, last_key FROM stream_sort_import WHERE source = %s', [source_key])
+                checkpoint = cursor.fetchone()
+                if checkpoint and checkpoint[0] != fingerprint:
+                    raise StorageError('Legacy analysis changed since import started; refusing to mix snapshots')
+                completed = int(checkpoint[1]) if checkpoint and checkpoint[1] is not None else -1
+                cursor.execute('INSERT INTO stream_sort_import VALUES (%s, %s, NULL) ON CONFLICT DO NOTHING', [source_key, fingerprint])
+            for position, (sid, entry) in enumerate(iter_entries(handle)):
+                if position <= completed:
+                    continue
+                if entry.get('stream_id') is not None and str(entry['stream_id']) != sid:
+                    raise StorageError('Legacy stream identity does not match its key')
+                for kind in ('health_check_history', 'throughput_check_history'):
+                    rows = entry.get(kind) or []
+                    for offset in range(0, len(rows), BATCH_SIZE):
+                        run.ensure()
+                        with store.transaction(run.owner) as cursor:
+                            store.fence(cursor, run.owner)
+                            for row in rows[offset:offset + BATCH_SIZE]:
+                                # Deterministic record identity survives retries and
+                                # partial imports; every legacy health row has its
+                                # own historical run identity.
+                                event_id = hashlib.sha256(_dump([fingerprint, sid, kind, row]).encode()).hexdigest()
+                                cursor.execute('INSERT INTO stream_sort_history VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [event_id, f'legacy:{event_id}', int(sid), entry.get('m3u_account_id'), kind, row.get('checked_at'), _dump(row)])
+                            store.fence(cursor, run.owner)
+                with store.transaction(run.owner) as cursor:
+                    store.fence(cursor, run.owner)
+                    cursor.execute('INSERT INTO stream_sort_current VALUES (%s, %s, %s::jsonb) ON CONFLICT (stream_id) DO NOTHING', [int(sid), entry.get('m3u_account_id'), _dump(_current(entry))])
+                    for day, data in (entry.get('health_daily_rollups') or {}).items():
+                        cursor.execute('INSERT INTO stream_sort_rollup VALUES (%s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [int(sid), day, _dump(data)])
+                    cursor.execute('INSERT INTO stream_sort_import VALUES (%s, %s, %s) ON CONFLICT (source) DO UPDATE SET last_key = EXCLUDED.last_key', [source_key, fingerprint, str(position)])
+                    store.fence(cursor, run.owner)
+                imported += 1
+    return {'imported_streams': imported, **source_snapshot, 'original_preserved': True,
             'scope': 'analysis_and_direct_history'}
 
 
@@ -223,7 +291,7 @@ def iter_legacy_records(handle, kind):
 
 
 def _import_checkpoint(store, owner, source, fingerprint):
-    with store.transaction() as cursor:
+    with store.transaction(owner) as cursor:
         store.fence(cursor, owner)
         cursor.execute('SELECT fingerprint, last_key FROM stream_sort_import WHERE source = %s', [source])
         row = cursor.fetchone()
@@ -242,12 +310,8 @@ def import_auxiliary(store, path, *, kind):
     from .sorter import _applied_snapshot
     source = 'legacy_' + kind
     imported = 0
-    with open(path, encoding='utf-8') as handle:
-        digest = hashlib.sha256()
-        for chunk in iter(lambda: handle.read(65536), ''):
-            digest.update(chunk.encode())
-        fingerprint = digest.hexdigest()
-        handle.seek(0)
+    with stable_source(path) as (handle, source_snapshot):
+        fingerprint = source_snapshot['fingerprint']
         mode, explicit_snapshot = None, False
         if kind == 'sort':
             for section, key, value in iter_legacy_records(handle, kind):
@@ -266,13 +330,13 @@ def import_auxiliary(store, path, *, kind):
                     for history_kind in ('recent_events', 'playback_throughput_history') if section == 'streams' else ():
                         rows = value.get(history_kind) or []
                         for offset in range(0, len(rows), BATCH_SIZE):
-                            with store.transaction() as cursor:
+                            with store.transaction(run.owner) as cursor:
                                 store.fence(cursor, run.owner)
                                 for row in rows[offset:offset + BATCH_SIZE]:
                                     event_id = hashlib.sha256(_dump([key, history_kind, row]).encode()).hexdigest()
                                     cursor.execute('INSERT INTO stream_sort_history VALUES (%s, %s, %s, %s, %s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [event_id, 'playback', int(key), value.get('m3u_account_id'), history_kind, row.get('timestamp') or row.get('observed_at'), _dump(row)])
                                 store.fence(cursor, run.owner)
-                    with store.transaction() as cursor:
+                    with store.transaction(run.owner) as cursor:
                         store.fence(cursor, run.owner)
                         cursor.execute('SELECT pg_advisory_xact_lock(1936946022)')
                         observed = value.get('updated_at') or value.get('last_event_at')
@@ -284,18 +348,18 @@ def import_auxiliary(store, path, *, kind):
                         event_id = 'legacy:' + hashlib.sha256(_dump(value).encode()).hexdigest()
                         summary = {k: v for k, v in value.items() if k != 'changed_channels'}
                         summary['legacy_import'] = True
-                        with store.transaction() as cursor:
+                        with store.transaction(run.owner) as cursor:
                             store.fence(cursor, run.owner)
                             cursor.execute('INSERT INTO stream_sort_sort_run VALUES (%s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [event_id, value.get('generated_at'), _dump(summary)])
                         channels = value.get('changed_channels') or []
                         for offset in range(0, len(channels), BATCH_SIZE):
-                            with store.transaction() as cursor:
+                            with store.transaction(run.owner) as cursor:
                                 store.fence(cursor, run.owner)
                                 for channel in channels[offset:offset + BATCH_SIZE]:
                                     channel = {**channel, 'changed': True, 'legacy_attribution': 'changed_channel_only'}
                                     cursor.execute('INSERT INTO stream_sort_sort_channel VALUES (%s, %s, %s::jsonb) ON CONFLICT DO NOTHING', [event_id, channel['channel_id'], _dump(channel)])
                                 store.fence(cursor, run.owner)
-                    with store.transaction() as cursor:
+                    with store.transaction(run.owner) as cursor:
                         store.fence(cursor, run.owner)
                         if section in {'last_applied_snapshot', 'channels'}:
                             snapshot = value if section == 'last_applied_snapshot' else _applied_snapshot([value])[0]
@@ -308,7 +372,7 @@ def import_auxiliary(store, path, *, kind):
                         _advance(cursor, source, position)
                         store.fence(cursor, run.owner)
                 imported += 1
-    return {'imported_records': imported, 'fingerprint': fingerprint, 'original_preserved': True}
+    return {'imported_records': imported, **source_snapshot, 'original_preserved': True}
 
 
 def import_legacy(store, analysis_path, reliability_path, sort_path):
@@ -320,5 +384,7 @@ def import_legacy(store, analysis_path, reliability_path, sort_path):
             result['sources'][kind] = import_analysis(store, path)
         else:
             result['sources'][kind] = import_auxiliary(store, path, kind=kind)
+    result['final_source_verification'] = verify_imported_sources(store,
+        {'analysis': analysis_path, 'reliability': reliability_path, 'sort': sort_path}, result['sources'])
     result['legacy_attribution_note'] = 'Historical global sort daily totals remain explicitly unscoped; missing channel attribution is not invented.'
     return result

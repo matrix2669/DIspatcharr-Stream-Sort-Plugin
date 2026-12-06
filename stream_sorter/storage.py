@@ -5,10 +5,12 @@ registration or private database credentials are needed.
 """
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import wraps
 import hashlib
 import json
+import math
+import re
 import threading
 import uuid
 
@@ -19,6 +21,8 @@ HEARTBEAT_SECONDS = 20
 HISTORY_KEYS = ('health_check_history', 'throughput_check_history',
                 'health_daily_rollups', 'recent_events', 'playback_throughput_history')
 _active_lease = None
+_leases = {}
+_leases_guard = threading.Lock()
 
 
 class StorageError(RuntimeError):
@@ -45,8 +49,79 @@ def selected_store(settings):
     return PostgresStore() if backend_name(settings) == 'postgresql' else None
 
 
+# Ordinary history has producers beyond the attempt archive. Keep their finite
+# categories here without widening the archive's separate reason vocabulary.
+# _merge_content_result prefixes content_check_reason and the scanner
+# placeholder_recovered override (plus legacy content due categories); _sync_runtime_playback_health emits runtime_playback. Native
+# playback callbacks and _capture_skip/_validate_shared_capture supply the rest.
+_ORDINARY_REASONS = frozenset('content_' + reason for reason in (
+    'unknown', 'missing', 'url_changed', 'provider_missing', 'provider_changed',
+    'dead_retry_pending', 'dead_ttl_expired', 'health_revalidation',
+    'content_recovery_required', 'ttl_forced', 'ttl_expired',
+    'content_missing', 'content_ttl_expired', 'placeholder_recovered',
+)) | frozenset((
+    'runtime_playback', 'buffering_timeout', 'failover', 'health_monitor',
+    'max_retries_exceeded', 'manual',
+    'reuse_disabled', 'reuse_ram_unavailable', 'reuse_metadata_only',
+    'reuse_placeholder', 'reuse_forced_direct', 'reuse_window_exceeds_bound',
+    'local_metadata_rejected', 'local_sample_too_short',
+    'local_content_unmeasured', 'local_validation_failed', 'reuse_ok',
+))
+
+
+def _persistable(value):
+    """One strict, credential-free boundary for current/history/import JSONB.
+
+    Keep numeric evidence and cache field structure, including native stats.
+    Free-form diagnostics are replaced by finite categories, never tool output.
+    """
+    from .observations import ERRORS, REASONS, edge_fingerprint
+    if isinstance(value, dict):
+        result = {}
+        error = value.get('error_type')
+        error = error if isinstance(error, str) and error in ERRORS else 'other'
+        for key, item in value.items():
+            if key in {'url', 'raw_url', 'redirect_url', 'headers', 'extra_headers',
+                       'user_agent', 'stdout', 'stderr', 'raw_output', 'command',
+                       'sample_path', 'path', 'authorization', 'password', 'token'}:
+                continue
+            if key == 'edge_host':
+                result[key] = (item if value.get('edge_host_provenance') == 'sha256_hostname'
+                    and isinstance(item, str) and re.fullmatch(r'[0-9a-f]{64}', item)
+                    else edge_fingerprint(item))
+                result['edge_host_provenance'] = 'sha256_hostname'
+            elif key in {'error', 'error_message', 'last_failure_reason'}:
+                result[key] = error if item else ''
+            elif key == 'error_type':
+                result[key] = error if item else None
+            elif key == 'reason':
+                result[key] = item if isinstance(item, str) and item in REASONS | ERRORS | _ORDINARY_REASONS else 'other'
+            elif isinstance(item, float) and not math.isfinite(item):
+                result[key] = None
+                result[key + '_nonfinite'] = ('negative_infinity' if item == -math.inf else
+                    'positive_infinity' if item == math.inf else 'nan')
+                if key == 'mean_volume_db':
+                    result['mean_volume_negative_infinity'] = item == -math.inf
+            else:
+                result[key] = _persistable(item)
+        return result
+    if isinstance(value, (list, tuple)):
+        return [_persistable(item) for item in value]
+    if isinstance(value, float) and not math.isfinite(value):
+        return {'value': None, 'nonfinite': 'negative_infinity' if value == -math.inf else
+                'positive_infinity' if value == math.inf else 'nan'}
+    if isinstance(value, str):
+        # Defense for historical optional text outside known diagnostic fields.
+        if re.search(r'(?i)([a-z][a-z0-9+.-]*://|authorization\s*:|bearer\s+|'
+                     r'(?:password|token|secret|api_key)\s*[=:]|[^\s/]+:[^\s/]+@)', value):
+            return '[redacted]'
+        return value
+    return value
+
+
 def _dump(value):
-    return json.dumps(value, sort_keys=True, separators=(',', ':'), default=str)
+    return json.dumps(_persistable(value), sort_keys=True, separators=(',', ':'),
+                      default=str, allow_nan=False)
 
 
 def _decode(value):
@@ -72,13 +147,23 @@ def coordinate_lease_io(function):
     """
     @wraps(function)
     def wrapped(self, owner, *args, **kwargs):
-        run = _active_lease
-        if run is not None and run.owner == owner:
-            with run.io_lock:
-                run.ensure()
-                return function(self, owner, *args, **kwargs)
-        return function(self, owner, *args, **kwargs)
+        with lease_io(owner):
+            return function(self, owner, *args, **kwargs)
     return wrapped
+
+
+@contextmanager
+def lease_io(owner):
+    # Maintenance/import leases are registered too; _active_lease identifies
+    # only provider work, so it cannot be the maintenance coordination registry.
+    with _leases_guard:
+        run = _leases.get(owner)
+    if owner is not None and run is None and _active_lease is not None and _active_lease.owner == owner:
+        run = _active_lease
+    with run.io_lock if run is not None else nullcontext():
+        if run is not None:
+            run.ensure()
+        yield
 
 
 class PostgresStore:
@@ -90,13 +175,16 @@ class PostgresStore:
             raise StorageError('PostgreSQL storage requires the existing Django PostgreSQL connection')
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, owner=None):
         from django.db import transaction
-        with transaction.atomic(using=self.alias):
-            with self.connection.cursor() as cursor:
-                cursor.execute("SET LOCAL lock_timeout = '2s'")
-                cursor.execute("SET LOCAL statement_timeout = '10s'")
-                yield cursor
+        # Per transaction, including each individual batch; release before the
+        # next batch so heartbeat can renew between slow core/maintenance writes.
+        with lease_io(owner):
+            with transaction.atomic(using=self.alias):
+                with self.connection.cursor() as cursor:
+                    cursor.execute("SET LOCAL lock_timeout = '2s'")
+                    cursor.execute("SET LOCAL statement_timeout = '10s'")
+                    yield cursor
 
     def close_worker_connection(self):
         from django.db import close_old_connections, connections
@@ -187,7 +275,7 @@ class PostgresStore:
         from .observations import encoded, PROVENANCE_BYTES
         if len(encoded(provenance)) > PROVENANCE_BYTES:
             raise StorageError('Observation run provenance exceeds bound')
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             self.fence(cursor, owner)
             cursor.execute('INSERT INTO stream_sort_observation_run (run_id, provenance, metrics, state) VALUES (%s, %s::jsonb, %s::jsonb, %s) ON CONFLICT (run_id) DO UPDATE SET metrics = EXCLUDED.metrics, state = EXCLUDED.state, updated_at = clock_timestamp()',
                            [owner, encoded(provenance).decode(), _dump(metrics), state])
@@ -198,7 +286,7 @@ class PostgresStore:
         from .observations import PAYLOAD_BYTES
         if len(batch) > BATCH_SIZE or any(row[5] > PAYLOAD_BYTES or row[5] != len(row[4].encode()) for row in batch):
             raise StorageError('Observation batch exceeds bounds')
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             self.fence(cursor, owner)
             for oid, sid, provider, started, data, size in batch:
                 cursor.execute('INSERT INTO stream_sort_observation VALUES (%s, %s, %s, %s, %s, %s::jsonb, %s) ON CONFLICT (observation_id) DO NOTHING',
@@ -206,7 +294,7 @@ class PostgresStore:
             self.fence(cursor, owner)
 
     def record_scan(self, owner, ids, result):
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             self.fence(cursor, owner)
             cursor.execute('INSERT INTO stream_sort_scan VALUES (%s, clock_timestamp(), %s, %s::jsonb) ON CONFLICT DO NOTHING', [owner, ids, _dump(result)])
             self.fence(cursor, owner)
@@ -215,9 +303,13 @@ class PostgresStore:
         if not ids:
             return None
         with self.transaction() as cursor:
-            cursor.execute("SELECT completed_at, data FROM stream_sort_scan WHERE stream_ids @> %s::bigint[] AND COALESCE(data->'canceled', 'false'::jsonb) = 'false'::jsonb ORDER BY completed_at DESC LIMIT 1", [ids])
+            cursor.execute("SELECT completed_at, data, stream_ids FROM stream_sort_scan WHERE stream_ids @> %s::bigint[] AND COALESCE(data->'canceled', 'false'::jsonb) = 'false'::jsonb ORDER BY completed_at DESC LIMIT 1", [ids])
             row = cursor.fetchone()
-            return (row[0], _decode(row[1])) if row else None
+            if not row:
+                return None
+            summary = _decode(row[1])
+            summary['reason_scope_matches'] = set(row[2]) == set(ids)
+            return row[0], summary
 
     def sort_snapshots(self, ids):
         result = []
@@ -270,7 +362,7 @@ class PostgresStore:
 
     def acquire(self, owner, seconds=LEASE_SECONDS):
         self.check_schema()
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             cursor.execute("INSERT INTO stream_sort_lease VALUES ('analysis', %s, clock_timestamp() + %s * interval '1 second') ON CONFLICT (name) DO UPDATE SET owner = EXCLUDED.owner, expires_at = EXCLUDED.expires_at WHERE stream_sort_lease.expires_at <= clock_timestamp() RETURNING owner", [owner, seconds])
             if not cursor.fetchone():
                 raise StorageError('Another PostgreSQL analysis lease is active')
@@ -284,19 +376,19 @@ class PostgresStore:
 
     @coordinate_lease_io
     def heartbeat(self, owner, seconds=LEASE_SECONDS):
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             self.fence(cursor, owner)
             cursor.execute("UPDATE stream_sort_lease SET expires_at = clock_timestamp() + %s * interval '1 second' WHERE name = 'analysis' AND owner = %s", [seconds, owner])
 
     def release(self, owner):
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             cursor.execute("DELETE FROM stream_sort_lease WHERE name = 'analysis' AND owner = %s", [owner])
 
     def load(self, items, *, owner=None, history=False):
         result = {}
         for batch in _chunks(items):
             ids = [int(item['id']) for item in batch]
-            with self.transaction() as cursor:
+            with self.transaction(owner) as cursor:
                 if owner:
                     self.fence(cursor, owner)
                 cursor.execute('SELECT stream_id, provider_id, data FROM stream_sort_current WHERE stream_id = ANY(%s)', [ids])
@@ -324,7 +416,7 @@ class PostgresStore:
 
     def flush(self, entries, owner, *, terminal=False):
         for batch in _chunks(entries.items()):
-            with self.transaction() as cursor:
+            with self.transaction(owner) as cursor:
                 self.fence(cursor, owner)
                 for sid, entry in batch:
                     provider = entry.get('m3u_account_id')
@@ -395,7 +487,7 @@ class PostgresStore:
 
     def retain(self, owner, limit=1000):
         # Bounded maintenance, deliberately separate from scanning.
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             self.fence(cursor, owner)
             cursor.execute("DELETE FROM stream_sort_history WHERE event_id IN (SELECT event_id FROM stream_sort_history WHERE observed_at < clock_timestamp() - interval '90 days' ORDER BY observed_at LIMIT %s)", [min(1000, max(1, limit))])
             removed = cursor.rowcount
@@ -418,7 +510,7 @@ class PostgresStore:
         from . import analyzer
         from .incremental import _parse_datetime
         for batch in _chunks(results.items()):
-            with self.transaction() as cursor:
+            with self.transaction(owner) as cursor:
                 self.fence(cursor, owner)
                 locked = {stream.id: stream for stream in Stream.objects.filter(
                     id__in=[sid for sid, _ in batch]).select_for_update()}
@@ -432,12 +524,12 @@ class PostgresStore:
                         continue
                     # Keep model.save/update_fields and its signals; no bulk
                     # update until Dispatcharr signal equivalence is proven.
-                    if not analyzer._persist_dispatcharr_result(sid, result, logger):
+                    if not analyzer._persist_dispatcharr_result(sid, result, logger, stream=stream):
                         raise StorageError(f'Core metadata update failed for stream {sid}')
                 self.fence(cursor, owner)
 
     def reset(self, owner, *, include_history):
-        with self.transaction() as cursor:
+        with self.transaction(owner) as cursor:
             self.fence(cursor, owner)
             if include_history:
                 # Match importer order: lease fence, then playback serialization.
@@ -464,6 +556,8 @@ class RunLease:
 
     def __enter__(self):
         self.store.acquire(self.owner)
+        with _leases_guard:
+            _leases[self.owner] = self
         self.thread = threading.Thread(target=self._loop, name='stream-sort-db-lease', daemon=True)
         self.thread.start()
         return self
@@ -495,6 +589,9 @@ class RunLease:
         except Exception:
             if exc[0] is None:
                 raise
+        finally:
+            with _leases_guard:
+                _leases.pop(self.owner, None)
 
 
 def provider_work_allowed():
@@ -506,13 +603,23 @@ def ensure_provider_work():
     if run is not None:
         run.ensure()
         # The heartbeat may not yet have noticed expiry after a process pause.
-        try:
-            PostgresStore(run.store.alias).heartbeat(run.owner)
-        except Exception as exc:
-            run.lost.set()
-            if isinstance(exc, StorageError):
-                raise
-            raise LeaseLost('PostgreSQL lease renewal failed; provider work stopped') from exc
+        with lease_io(run.owner):
+            worker_store = PostgresStore(run.store.alias)
+            try:
+                worker_store.heartbeat(run.owner)
+            except Exception as exc:
+                run.lost.set()
+                if isinstance(exc, StorageError):
+                    raise
+                raise LeaseLost('PostgreSQL lease renewal failed; provider work stopped') from exc
+            finally:
+                # Return the checkout before releasing the renewal guard. No
+                # checkout may survive into a limiter wait or provider operation.
+                try:
+                    worker_store.close_worker_connection()
+                except Exception as exc:
+                    run.lost.set()
+                    raise StorageError('PostgreSQL renewal connection cleanup failed') from exc
 
 
 def postgres_scan(function):

@@ -1,6 +1,8 @@
-# Dispatcharr Stream Sort Plugin
+# Stream Sort Plugin
 
-Dispatcharr Stream Sort analyzes the streams already attached to Dispatcharr channels, scores them, and updates only `ChannelStream.order` when sorting is explicitly requested. It does not match/create/delete streams or channels, rename channels, or change EPG/group assignments.
+Stream Sort analyzes the streams already attached to Dispatcharr channels, scores them, and updates only `ChannelStream.order` when sorting is explicitly requested. It does not match/create/delete streams or channels, rename channels, or change EPG/group assignments.
+
+**Compatibility:** This release supports Dispatcharr 0.33 and 0.34. Future changes target Dispatcharr 0.34 and later. The package identity and saved settings are unchanged by the display-name update.
 
 ## Built-in incremental checker
 
@@ -240,7 +242,7 @@ Pruning is explicit and removes at most 1,000 expired rows from each of seven ta
 
 Schema initialization, legacy import and retention are explicit actions. Schema operations never run during plugin import, and removing the plugin does not automatically delete its tables. Original JSON files remain available during migration verification; older plugin versions cannot read the new database state. Do not downgrade or switch back to an older file snapshot without a deliberate recovery plan.
 
-For an approved migration rehearsal, disable the schedule and ensure no scan is active, verify backups, initialize/upgrade storage, import legacy statistics and compare the reported counts before selecting PostgreSQL. Start with a controlled scope and capture reuse disabled. Validate the provider's reusable-capture path separately before enabling it, then restore the schedule after the results and cancellation behavior are accepted. This source checkpoint does not perform those operational steps automatically.
+For an approved migration rehearsal, disable the schedule and ensure no scan is active, verify backups, initialize/upgrade storage, import legacy statistics and compare the reported counts before selecting PostgreSQL. Production selection additionally requires the [coordinated callback-drain and final source verification procedure](docs/postgresql-cutover.md); a stable import alone cannot prove that queued playback events were drained. Start with a controlled scope and capture reuse disabled. Validate the provider's reusable-capture path separately before enabling it, then restore the schedule after the results and cancellation behavior are accepted. This source checkpoint does not perform those operational steps automatically.
 
 Capture reuse uses bounded RAM samples for streams needing multiple checks. `capture_max_mib` starts at 32 MiB per worker and accepts 1–64 MiB. Metadata-only and known-placeholder checks retain their lightweight direct probes. Live bytes and acquisition time measure throughput; local sample reads do not. Unsupported or incomplete reusable samples require a normal capacity-reserved fallback, and incomplete checks never refresh their TTLs. Controlled-fixture results do not establish compatibility with every provider or protocol.
 
@@ -254,7 +256,7 @@ Before a separately authorized production cutover:
 
 1. Pause Stream Sort's schedule and let active scans finish or stop cooperatively. Preserve native viewer reservations and active playback.
 2. Retain a current full database backup, legacy analysis/reliability/sort JSON snapshots, saved settings and the exact plugin source/archive. Verify the backup in a disposable database; a successful restore message alone is insufficient.
-3. Install only the accepted exact plugin archive, explicitly initialize/upgrade schema version 3, import legacy records, and verify current-state identity/counts, repeatability and sorting parity before selecting PostgreSQL. Initialization/import do not select the backend automatically.
+3. Install only the accepted exact plugin archive and explicitly initialize/upgrade schema version 3. Establish the [event-free/drained executor boundary](docs/postgresql-cutover.md), import final immutable legacy records, and verify current-state identity/counts, repeatability, sorting parity and the final stored/source fingerprints before selecting PostgreSQL. Keep callback executors stopped through selection. Initialization/import do not select the backend automatically.
 4. Select PostgreSQL with capture reuse disabled, run a bounded serial check, verify saved results, lease release, reports and pending-retry behavior, then restore the intended schedule. Confirm the next scheduled database backup includes the plugin tables. Keep original JSON files through acceptance.
 
 The installed built-in backup task is enabled daily at **03:00 America/New_York**, retaining three archives under `/data/backups`. It uses an unfiltered custom-format PostgreSQL dump, so plugin-owned tables are included. The rehearsal restored all plugin table fingerprints, including newly completed content/throughput and an unfinished dead retry. The operator also reports daily Proxmox LXC backups to PBS. `/data/db` and built-in backup archives are on the LXC's persistent root RBD volume; the PBS restore itself has not been tested here. Built-in archives on the same volume are not an independent storage-failure recovery layer.
@@ -263,6 +265,8 @@ For recovery, pause scheduling, cooperatively drain work and preserve the latest
 
 Returning to a pre-cutover database/JSON pair is a deliberate wider recovery: it can discard later Dispatcharr changes and requires separate approval, instance-wide quiescence and verified restoration. If no safe recovery is selected, leave scheduling disabled and retain the PostgreSQL data for repair. The clone-only backend-switch check proves archive recoverability, not a transparent older-plugin downgrade.
 
+
+PostgreSQL imports return stable source receipts and final source verification. A changed/replaced/deleted legacy source is an error, including a replacement with identical bytes. Regular database evidence normalizes nonfinite measurements and sanitizes raw diagnostics/credential-bearing fields; silence remains classified as measured. Native playback audio-track metadata is preserved by successful probes. Health Report labels due-reason counts unavailable when its scope cannot be attributed to the selected completed scan. Metadata archive rows explicitly distinguish preflight from an attempted FFprobe launch.
 
 #### Detailed PostgreSQL probe observations
 
