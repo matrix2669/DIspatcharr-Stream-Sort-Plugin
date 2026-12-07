@@ -250,7 +250,7 @@ Shared-capture diagnostics use fixed reason codes in `[Analyze Capture]` system-
 
 #### PostgreSQL cutover and recovery
 
-The 2026-10-30 isolated rehearsal verified migration, repeat import, ranking parity, cooperative cancellation and restoration through Dispatcharr's built-in backup code on Dispatcharr 0.33.0/PostgreSQL 17.11. Production is still JSON-backed. The paired capture trial did not establish equivalence or fewer provider openings; keep **Bounded capture reuse** disabled during PostgreSQL cutover and until separately accepted.
+The 2026-10-30 isolated rehearsal verified migration, repeat import, ranking parity, cooperative cancellation and restoration through Dispatcharr's built-in backup code on Dispatcharr 0.33.0/PostgreSQL 17.11. The operator-coordinated 2026-12-07 production cutover subsequently passed on Dispatcharr 0.34.1/PostgreSQL 17.12 using exact branch source `b0269588204eed5d3416ec959504cac09fe972e0`; PostgreSQL is selected on that instance with detailed observations on and capture reuse off. See the [production acceptance record](docs/storage-cutover-20261207.md). This controlled installation is not a new release or automatic migration for other installations. The paired capture trial did not establish equivalence or fewer provider openings; keep **Bounded capture reuse** disabled during PostgreSQL cutover and until separately accepted.
 
 Before a separately authorized production cutover:
 

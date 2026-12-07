@@ -1,5 +1,7 @@
 # PostgreSQL repair validation — 2026-12-06
 
+Historical rehearsal/source-validation record. The later [2026-12-07 production acceptance](storage-cutover-20261207.md) records completed cutover gates and current production state; retain the evidence boundaries below.
+
 The current 0.3.7 fixes are integrated into the storage work branch. The independent review closes R1–R10 and the additional N1 reason-preservation regression. No production code, backend, schedule, service or provider operation was changed by the live-host rehearsal. Only isolated databases and private validation artifacts were created. No release/tag/registry promotion or deployment was performed.
 
 ## Reviewed inputs and source acceptance

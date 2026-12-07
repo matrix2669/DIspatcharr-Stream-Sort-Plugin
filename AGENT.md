@@ -133,3 +133,7 @@ Behavior affecting provider connections also requires controlled Dispatcharr int
 - [ ] Run automated and proportionate integration tests
 - [ ] Synchronize every version source for a published beta or stable release
 - [ ] Before deleting a branch, update durable documentation and remove its branch record
+
+## Accepted operational continuation
+
+The 2026-12-07 instance is PostgreSQL-backed at accepted source `b026958`; see docs/storage-cutover-20261207.md rather than treating older JSON-only status as current. Refresh live facts before further work. AIO uWSGI direct children include an HTTP router as well as application workers: prove roles and preserve router/master/attached services during a scoped application reload. A management command needs the native existing signing-key environment privately loaded before DRF imports. Use storage._decode for JSONB parity and avoid reacquiring a maintenance lock already held by the operational caller. Retain complete failure/resumption receipts and original-source identities; a lost control acknowledgement requires authoritative queue-binding verification. These are operational execution requirements, not authorization to bypass normal plugin guards.

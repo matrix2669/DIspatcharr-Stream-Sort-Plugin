@@ -80,10 +80,10 @@ Status: Draft and deferred until Stream Sort's base analysis, retry, TTL, report
 - [x] Preserve current 0.3.7 release fixes/name/compatibility and resolve reliability integration against the prepared storage branch.
 - [x] Resolve the seven P1 and three P2 items in [the independent review](docs/storage-independent-review-20261206.md), with regression tests and independent verification; the event-cutover gap may be satisfied by a proven event-free/drained boundary.
 - [x] Carry forward the already released current-clock fixture correction and add repeatable current-stack coverage (Django 6 / current pooled adapter; installed PostgreSQL 17.12 acceptance remains separate).
-- [ ] Refresh data/clone/WAL/backup headroom; rehearse schema 3, fresh import/idempotence, callback boundary, metadata preservation, lease contention, reservation cleanup and fingerprinted native backup/restore on the current platform.
-- [ ] Rebuild/verify the accepted exact source artifact, coordinate viewers/recordings, and only then execute PostgreSQL cutover plus serial Analyze-only comparison (capture reuse off, detailed observations on).
+- [x] Refresh data/clone/WAL/backup headroom; rehearse schema 3, fresh import/idempotence, callback boundary, metadata preservation, lease contention, reservation cleanup and fingerprinted native backup/restore on the current platform. Completed in current-platform repair validation and the 2026-12-07 coordinated cutover.
+- [x] Verify accepted exact source/artifact and original complete CI, coordinate viewers/recordings, execute PostgreSQL schema3 cutover and serial Analyze-only acceptance (capture reuse off, detailed observations on). See [2026-12-07 production record](docs/storage-cutover-20261207.md); one scan is not a matched performance comparison.
 
-Review-only checkpoint; no implementation or production change. Earlier acceptance is historical. [Current findings and test outcomes](docs/storage-compatibility-review-20261206.md).
+Historical 2026-12-06 review-only checkpoint (superseded by the completed operational items above and the production record): no implementation or production change had occurred at that review boundary. Earlier acceptance is historical. [Current findings and test outcomes](docs/storage-compatibility-review-20261206.md).
 
 ### Repair handoff
 
@@ -92,3 +92,10 @@ The 0.3.7 integration and R1-R10 source/regression work are implemented under AD
 ### Accepted repair and validation checkpoint
 
 Astra closes R1–R10 and N1; the separately confirmed test-handshake race is corrected without changing production lease behavior. Final local459+46+46 and native46 SQL cases pass. Isolated full-data import/idempotence, actual metadata saves and fingerprinted native backup restoration pass; positive schema3 archive rows also restore. [Exact evidence, failed attempts and remaining operational gates](docs/storage-repair-validation-20261206.md). Original complete exact-checkpoint CI is required before deployment; do not substitute a previous run. No provider scan, backend activation, service reload, registry change or release has occurred.
+
+### Post-cutover evaluation
+
+- [ ] Compare normal scheduled PostgreSQL runs by due-work count/phase duration, archive flush cost, relation/WAL growth and storage latency before claiming runtime or physical Ceph I/O improvement. Keep current TTL/retention/capture controls until evidence supports a separately approved change.
+- [ ] Evaluate reducing or migrating scheduler control/history JSON rewrites: cutover observed 20,000 entries / 3,783,731 bytes. Keep necessary ownership/generation/status semantics; do not silently discard history or change retention in this completed deployment.
+- [ ] Verify the next automatic daily backup contains schema3 current/history and non-empty observation/run records; retain the distinction between native restored-clone proof and an untested PBS/LXC restoration.
+- [ ] Complete the separate bounded-capture fallback/throughput-equivalence gate before enabling reuse.
