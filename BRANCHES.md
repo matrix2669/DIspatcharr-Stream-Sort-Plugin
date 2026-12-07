@@ -21,6 +21,8 @@ Before deleting a branch, record user-visible results in `CHANGELOG.md` and dura
 
 ### `feature/storage-efficiency-review`
 
+- **2026-12-07 event-probe policy checkpoint:** ADR-027 records Dispatcharr-native event evidence, Teamarr independence, stream-level gating, and a separate manual troubleshooting override. Event timing and the ADR-016 queue contract remain open. Documentation only.
+
 - **2026-12-07 production cutover complete:** accepted exact source `b0269588204eed5d3416ec959504cac09fe972e0` passed original six-job CI47685238631, coordinated installation, schema3 import/current/ranking parity, native lifecycle/capacity checks and serial Analyze-only acceptance. PostgreSQL selected; capture reuse off; detailed observations on; original hourly18-minute schedule restored with sorting on/parallel off. [Deployment, failed-checker accounting, scan metrics and remaining limits](docs/storage-cutover-20261207.md). Managed identity/version0.3.7 preserved as a controlled branch override; dev/main/tag/registry/Release unchanged.
 
 - **2026-12-06 repair checkpoint:** integrated current released `c2a117f` and resolved R1–R10 plus N1 under ADR-026. Astra accepts production code at tree733a378 and the deterministic test correction at treee7b86ba. Final local459 media/unit,46 standard and46 copied-pool SQL cases pass; current installed PostgreSQL 17.12 also passes46 cases, full-data schema3 import/idempotence and native metadata/backup checks. [Validation and exact review inputs](docs/storage-repair-validation-20261206.md). Original full CI for the exact checkpoint is required; GitHub checks are authoritative. No release, registry promotion or production deployment.

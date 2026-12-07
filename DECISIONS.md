@@ -1043,3 +1043,29 @@ Current-platform validation exposed a possible test-handshake deadlock; Astra re
 ### ADR-026 operational acceptance — 2026-12-07
 
 The operator authorized deployment and confirmed viewer/DVR readiness before the scoped reload. The [production cutover record](docs/storage-cutover-20261207.md) captures exact source/CI/package, the frozen callback/original-source activation boundary, schema3 import/ranking parity and serial Analyze-only acceptance. PostgreSQL is now explicitly selected on that instance; default JSON for new installations is unchanged. Capture reuse stays off, detailed observations stay on, and the original hourly schedule restores sorting true/parallel false only after clean acceptance. This implements existing ADR023–026 rather than superseding their retention, probe, scoring or recovery policies. Preserve post-cutover PostgreSQL evidence; no automatic stale-JSON fallback. Remaining performance, scheduler-history I/O and capture-equivalence work is tracked in TODO.md.
+
+
+# ADR-027: Gate event-only stream probes on a known event
+
+- Date: 2026-12-07
+- Status: Accepted policy. Activation timing and the external request contract remain open.
+- Provenance: operator requirements review following the December 7 production scan investigation. The operator required a known event, independence from Teamarr, and the same gate for ordinary manual Analyze with a separate troubleshooting override.
+
+## Context
+
+The 12:18 p.m. Eastern scheduled scan took 20m 47s. EPlusTV Events accounted for 145 of 179 FFprobe retry attempts across 49 streams and produced no recoveries during those retries. At a later read-only inspection all 50 active source stream names were numbered slots. They were attached to 53 channels, including three channels with other source attachments. Dispatcharr had current or next-day guide rows for five of those channels and included both actual broadcasts and early “Coming up” entries. A whole-channel exclusion or an arbitrary nonempty program title would lose useful distinctions.
+
+## Decision
+
+- For explicitly classified event-only streams, require a known event in the applicable event window before probing from an automated run or ordinary manual Analyze. Accept event evidence from Dispatcharr EPG or a configured, unambiguous stream-name match that provides sufficient event identity and timing. A generic slot label, generic program block, missing or stale signal, or an untimed name by itself does not open a window.
+- Provide a separate explicit manual Analyze override for troubleshooting. It bypasses the event-window requirement only, uses the selected troubleshooting scope, and follows normal capacity, cancellation and retry protections.
+- Gate at stream level. A linear backup attached to the same channel remains eligible on its own TTL. Multiple attachments of one event-only stream do not make it eligible outside a known event or cause duplicate probes. An event on a shared channel must be attributable to the event-only feed before it opens that feed's window.
+- Keep event discovery, EPG interpretation, name matching and event timing in the supplemental monitor defined by ADR-016. It must work with Dispatcharr and the source data available there. Teamarr is optional, and any existing external ownership of channel order continues to follow the Analyze Only contract in ADR-019.
+- Skipping outside the window preserves existing evidence and is excluded from health-failure and TTL-refresh observations. The external request must still check window eligibility at execution time. Probe priority for the next event must account for stale evidence from the previous event, with the refresh rules to be settled alongside the scoped request contract.
+- This decision supersedes unconditional eligibility for **configured event-only streams** once their event gate is implemented and active. ADR-022's existing placeholder TTL and probe rules continue to apply to eligible probes, including placeholders that are not classified as event-only. This is a future behavior change. Production has no event gate or override yet.
+
+## Open implementation decisions
+
+- Establish first-check timing relative to the true broadcast start, grace for delayed starts, and any near-start recheck. Use the actual event interval and ignore preview blocks when determining when to begin. Recheck the preferred timing with the operator before activating the gate.
+- Close ADR-016's queue defaults, request deadlines, deduplication and restart/cancellation rules. Explicit stream eligibility inside a validated channel scope is required for mixed channels. Confirm how the supplement supplies eligibility to the existing manual and scheduled entry points, including behavior when the signal is unavailable.
+- Before deployment, use replay or read-only shadow evaluation to measure false skips, upcoming-event lead time, stale guide behavior, and avoidable off-air attempts. Cover confirmed start and end, postponed or canceled events, generic numbered slots, duplicate EPG/channel attachments, mixed linear and event backups, and manual troubleshooting override. Start with the observed EPlusTV Events source before expanding to other explicitly configured sources.
