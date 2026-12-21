@@ -21,6 +21,8 @@ Before deleting a branch, record user-visible results in `CHANGELOG.md` and dura
 
 ### `feature/storage-efficiency-review`
 
+- **2026-12-21 managed update verified:** Dispatcharr installed `0.4.0-beta.1` from the dev manifest at source `19399f6`. The next full hourly Analyze + Sort run completed on PostgreSQL schema 3 after an intervening container recreation. [Installed archive, schedule, and database evidence](docs/beta1-managed-upgrade-20261221.md).
+
 - **2026-12-20 beta candidate:** The operator identified the PostgreSQL migration as a significant change and selected `0.4.0-beta.1` for the dev registry. Target Dispatcharr 0.34.1, the version tested for this migration. The reviewed PostgreSQL runtime is unchanged except for the version metadata. The event-only monitor remains planning documentation.
 
 - **2026-12-07 event-probe policy checkpoint:** ADR-027 records Dispatcharr-native event evidence, Teamarr independence, stream-level gating, and a separate manual troubleshooting override. Event timing and the ADR-016 queue contract remain open. Documentation only.
