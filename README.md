@@ -2,7 +2,7 @@
 
 Stream Sort analyzes the streams already attached to Dispatcharr channels, scores them, and updates only `ChannelStream.order` when sorting is explicitly requested. It does not match/create/delete streams or channels, rename channels, or change EPG/group assignments.
 
-**Compatibility:** This release supports Dispatcharr 0.33 and 0.34. Future changes target Dispatcharr 0.34 and later. The package identity and saved settings are unchanged by the display-name update.
+**Compatibility:** Stream Sort 0.4.0-beta.1 targets Dispatcharr 0.34.1, the version used for PostgreSQL migration and runtime validation.
 
 ## Built-in incremental checker
 

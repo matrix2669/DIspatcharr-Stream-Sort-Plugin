@@ -21,6 +21,8 @@ Before deleting a branch, record user-visible results in `CHANGELOG.md` and dura
 
 ### `feature/storage-efficiency-review`
 
+- **2026-12-20 beta candidate:** The operator identified the PostgreSQL migration as a significant change and selected `0.4.0-beta.1` for the dev registry. Target Dispatcharr 0.34.1, the version tested for this migration. The reviewed PostgreSQL runtime is unchanged except for the version metadata. The event-only monitor remains planning documentation.
+
 - **2026-12-07 event-probe policy checkpoint:** ADR-027 records Dispatcharr-native event evidence, Teamarr independence, stream-level gating, and a separate manual troubleshooting override. Event timing and the ADR-016 queue contract remain open. Documentation only.
 
 - **2026-12-07 PostgreSQL cutover:** source `b0269588204eed5d3416ec959504cac09fe972e0` passed original six-job CI 47685238631, schema 3 import and ranking parity, lifecycle and capacity checks, and serial Analyze-only acceptance. PostgreSQL was selected with capture reuse off and detailed observations on. The hourly schedule was restored with sorting on and parallel checks off. On December 20 the operator confirmed that approval to deploy did not authorize installing an untagged build as `0.3.7` outside the release process. Source `dev`, the release tag and the registry remained on `c2a117f`. [Deployment evidence and authorization correction](docs/storage-cutover-20261207.md).

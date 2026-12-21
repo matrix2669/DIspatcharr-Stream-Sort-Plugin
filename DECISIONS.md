@@ -1047,6 +1047,10 @@ The operator authorized deployment and confirmed viewer/DVR readiness before the
 On 2026-12-20, the operator confirmed that deployment authorization did not authorize bypassing `RELEASE.md`. The December 7 install used untagged feature source `b026958` under the published version `0.3.7`. The agent did not raise that conflict before installation. This correction preserves the technical acceptance evidence and explicitly records that the artifact selection and installation path lacked authorization under the release process. Future production cutovers must use an artifact approved under `RELEASE.md`. Stop and raise any conflict before installing.
 
 
+### ADR-026 beta distribution — 2026-12-20
+
+The operator classified the PostgreSQL migration as a significant change and specified `0.4.0-beta.1` for the dev registry. Use the normal beta publication procedure in RELEASE.md and target Dispatcharr 0.34.1, the version exercised for this migration. Treat the event-only monitor in ADR-027 as pending work.
+
 # ADR-027: Gate event-only stream probes on a known event
 
 - Date: 2026-12-07

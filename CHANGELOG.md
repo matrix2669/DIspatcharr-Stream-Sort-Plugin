@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0-beta.1 - 2026-12-20
 
 ### Added
 
@@ -8,7 +8,7 @@
 - Batch phase results and query affected stream IDs before downstream decisions, with separate terminal and intermediate state, owner-token fencing, heartbeat, and playback-owned evidence.
 - Support PostgreSQL Analyze + Sort, scoped sorting, health/sort history and TTL actions without rewriting historical JSON files.
 - Add optional bounded RAM capture reuse with local metadata/content analysis, live acquisition throughput measurement, direct fallback, and reservation release before local processing.
-- Add generated-media regression tests and a disposable restricted-role PostgreSQL16 CI job. Production migration and capture activation remain gated on actual database and integration results.
+- Retain detailed probe attempts and run provenance in PostgreSQL using bounded batches. This can be disabled without deleting existing observations.
 
 ### Changed
 
@@ -23,7 +23,7 @@
 
 ### Documentation
 
-- Evaluate PostgreSQL table ownership, migration lifecycle, batched observations, fenced run leases, concurrent playback writes, and a shared-memory media capture experiment in ADR-023. Database migration and provider-connection changes remain pending evaluation and acceptance.
+- Document the explicit PostgreSQL schema 3 migration, backup and recovery process. JSON remains the default for installations without an explicit backend choice. RAM capture reuse defaults to off pending separate equivalence testing.
 
 ## 0.3.7 - 2026-11-17
 
