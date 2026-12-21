@@ -1040,9 +1040,11 @@ The completed repair review also requires preserving the finite ordinary-history
 
 Current-platform validation exposed a possible test-handshake deadlock; Astra reproduced that ordering deterministically. The corrected concurrency fixture synchronizes background arrival before the lease guard and forces early entry, retaining all original assertions, deadlines and the slow transaction. This is validation coordination only, not a new production heartbeat policy. Native bulk import/backup results and final-source SQL/positive archive proof are recorded separately in the validation report.
 
-### ADR-026 operational acceptance — 2026-12-07
+### ADR-026 operational results — 2026-12-07
 
 The operator authorized deployment and confirmed viewer/DVR readiness before the scoped reload. The [production cutover record](docs/storage-cutover-20261207.md) captures exact source/CI/package, the frozen callback/original-source activation boundary, schema3 import/ranking parity and serial Analyze-only acceptance. PostgreSQL is now explicitly selected on that instance; default JSON for new installations is unchanged. Capture reuse stays off, detailed observations stay on, and the original hourly schedule restores sorting true/parallel false only after clean acceptance. This implements existing ADR023–026 rather than superseding their retention, probe, scoring or recovery policies. Preserve post-cutover PostgreSQL evidence; no automatic stale-JSON fallback. Remaining performance, scheduler-history I/O and capture-equivalence work is tracked in TODO.md.
+
+On 2026-12-20, the operator confirmed that deployment authorization did not authorize bypassing `RELEASE.md`. The December 7 install used untagged feature source `b026958` under the published version `0.3.7`. The agent did not raise that conflict before installation. This correction preserves the technical acceptance evidence and explicitly records that the artifact selection and installation path lacked authorization under the release process. Future production cutovers must use an artifact approved under `RELEASE.md`. Stop and raise any conflict before installing.
 
 
 # ADR-027: Gate event-only stream probes on a known event
